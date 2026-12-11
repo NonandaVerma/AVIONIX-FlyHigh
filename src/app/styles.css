@@ -1,0 +1,559 @@
+:root {
+  /* Graphite rather than near-black: the old panels read as holes punched in
+     the scene. Translucency plus blur keeps the 3D view present behind them. */
+  --bg: #0d1117;
+  --panel: rgba(30, 38, 48, 0.78);
+  --panel-solid: #232c37;
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --text: #eef4fa;          /* primary: near-white, readable over bright sky */
+  --dim: #9fb3c6;           /* secondary: muted blue-grey */
+  --accent: #4db8ff;        /* aviation blue, active controls */
+  --ok: #55d98b;
+  --warn: #ffb74d;
+  --bad: #ff6b6b;
+  --shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+  /* Layout tokens. Both rails use the SAME width — that symmetry is what
+     centres the bottom instruments on the viewport. */
+  --rail: 252px;
+  /* stats.js renders a fixed 80x48 panel; this is its size, not a value
+     tuned to one screenshot. */
+  --fps-w: 80px;
+  /* Half the instrument cluster's width at this breakpoint. The bottom-left
+     status bar is capped to the space outside it so the two never overlap. */
+  --instr-half: 330px;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.45 ui-monospace, "SF Mono", Consolas, monospace;
+  overflow: hidden;
+}
+
+.app { position: relative; width: 100%; height: 100%; }
+canvas { display: block; }
+
+/* HUD overlay — pointer-events pass through except on panels */
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  padding: 10px;
+  display: grid;
+  /* Four zones: panel rail, viewport, panel rail; bottom strip across all
+     three. The side columns are fixed and EQUAL, which is what keeps the
+     bottom-centre instruments centred on the viewport rather than on the
+     space left between the rails. */
+  grid-template-columns: var(--rail) 1fr var(--rail);
+  grid-template-rows: 1fr auto;
+  gap: 8px;
+}
+
+.titlebar {
+  /* Compact pill in the BOTTOM-left, sitting immediately right of the FPS
+     counter. It spans the full grid so its own width is never clipped by the
+     narrow left rail; `justify-self: start` keeps it pinned to the left. */
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: start;
+  align-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 10px;
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  font-size: 11px;
+}
+.titlebar strong { color: #fff; letter-spacing: 0.04em; }
+/* Clears the FPS counter when it is shown. Keyed to the counter's own fixed
+   width, so it holds at every resolution; without the counter the bar sits
+   flush at the left edge instead of leaving a hole. */
+.titlebar.has-fps { margin-left: calc(var(--fps-w) + 8px); }
+/* Never run under the bottom-centre instrument cluster: the bar is capped to
+   the space left of it. When the cap bites it WRAPS to a second line rather
+   than truncating — the runway designator is information, not decoration, so
+   losing it to an ellipsis would be the wrong trade. */
+.titlebar {
+  max-width: calc(50vw - var(--instr-half) - var(--fps-w) - 20px);
+  overflow: hidden;
+}
+.titlebar { flex-wrap: wrap; row-gap: 2px; }
+.titlebar > span:not(.pill) { min-width: 0; }
+.titlebar .pill, .titlebar strong { flex: 0 0 auto; }
+
+.pill {
+  margin-left: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+}
+.pill.ready { color: var(--ok); border-color: #1d5c38; }
+.pill.loading { color: var(--warn); }
+.pill.error { color: var(--bad); border-color: #6b2222; }
+
+.row .val, .controls .val { min-width: 42px; text-align: right; flex: none; }
+.row input[type=range] { min-width: 0; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  align-self: start;
+}
+
+/* Two rails, one per side. Each scrolls INTERNALLY when its contents exceed
+   the row height, so a tall stack is reachable rather than cut off at the
+   bottom of the viewport. `min-height: 0` is what actually permits a grid
+   child to shrink below its content and therefore to scroll at all. */
+.left-rail, .right-rail {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* The rail itself is a scroll container, not a click target; only the
+     panels inside it take pointer events, so the viewport stays draggable
+     through the gaps. */
+  pointer-events: none;
+  scrollbar-width: thin;
+}
+.left-rail { grid-column: 1; }
+.right-rail { grid-column: 3; }
+/* Every card fills its rail. `.panel` carries `align-self: start`, which in a
+   flex COLUMN is the cross axis — so without this each card shrank to its own
+   content width and the rails looked ragged next to one another. */
+.left-rail, .right-rail { align-items: stretch; }
+.left-rail > *, .right-rail > * {
+  pointer-events: auto; flex: 0 0 auto; width: 100%; align-self: stretch;
+}
+/* The controls card keeps to the upper half of the rail; if its content is
+   taller than that it scrolls inside itself rather than pushing the keyboard
+   card off the bottom of the screen. */
+.controls { max-height: 62%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+/* Expanded, the key list takes the rail's remaining height and scrolls. */
+.keyboard-panel.open { flex: 1 1 auto; min-height: 90px; overflow-y: auto;
+                       overflow-x: hidden; scrollbar-width: thin; }
+
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+}
+
+.dim { color: var(--dim); }
+.tiny { font-size: 10px; }
+.bad { color: var(--bad); }
+.ok { color: #55d98b; }
+
+table { width: 100%; border-collapse: collapse; }
+td { padding: 1px 0; }
+td.val { text-align: right; color: #fff; font-variant-numeric: tabular-nums; }
+td.unit { width: 28px; text-align: left; padding-left: 5px; color: var(--dim); }
+
+.flags { display: flex; gap: 5px; margin-bottom: 8px; }
+.flag {
+  flex: 1;
+  text-align: center;
+  padding: 3px 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 10px;
+  color: #3d5165;
+}
+.flag.on { color: var(--accent); border-color: #2d5a7e; background: #10283a; }
+.flag.on.run { color: var(--ok); border-color: #1d5c38; background: #0f2a1b; }
+.flag.on.warn { color: #fff; border-color: var(--bad); background: #5c1d1d; }
+
+.perf { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 10px; }
+
+.row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+.row > .dim:first-child { width: 58px; flex: none; }
+.row input[type="range"] { flex: 1; accent-color: var(--accent); }
+.row .val { width: 38px; text-align: right; color: #fff; }
+
+.bar { height: 5px; background: #0a1118; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.bar-fill { height: 100%; width: 0; background: var(--accent); transition: none; }
+
+button {
+  background: #16202c;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.on { background: #10283a; border-color: #2d5a7e; color: var(--accent); }
+button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
+
+.seg { display: flex; gap: 3px; flex: 1; }
+.seg button { flex: 1; padding: 3px 0; font-size: 10px; }
+
+.surfaces { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.surface { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.surface > span { width: 52px; }
+.track { position: relative; flex: 1; height: 4px; background: #0a1118; border-radius: 2px; }
+.track::after {
+  content: ''; position: absolute; left: 50%; top: -2px;
+  width: 1px; height: 8px; background: var(--line);
+}
+.knob {
+  position: absolute; left: 50%; top: -2px; width: 8px; height: 8px;
+  margin-left: -4px; border-radius: 50%; background: var(--accent);
+}
+
+.keys { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 7px; line-height: 1.7; }
+
+.overlay {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  background: rgba(8, 11, 15, 0.9);
+  color: var(--text);
+  z-index: 10;
+}
+.overlay .err { max-width: 620px; }
+.overlay h2 { color: var(--bad); margin: 0 0 8px; font-size: 15px; }
+.overlay pre { white-space: pre-wrap; color: var(--dim); font-size: 11px; }
+
+/* Bottom-left, with the airport bar aligned alongside it. The `!important`
+   is required: stats.js writes its position inline. */
+.r3f-stats {
+  top: auto !important; bottom: 10px !important; left: 10px !important;
+  z-index: 5;
+}
+
+/* ── Instrument strip (2D six-pack) ───────────────────────────────────── */
+/* One horizontal row of six, bottom-centre of the viewport column. Dark
+   translucent glass rather than near-black, so the dials stay readable over
+   bright sky and over dark terrain alike. */
+.instruments {
+  /* Spans every column so it centres on the VIEWPORT, not on the gap
+     between the rails. Staying in grid flow also means it reserves its own
+     height, so the rails above can never scroll underneath it. */
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: center;
+  align-self: end;
+  padding: 7px 12px 5px;
+  background: rgba(22, 28, 36, 0.80);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px) saturate(1.1);
+}
+
+.sixpack {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  flex-wrap: nowrap;        /* six in ONE row on desktop, never two */
+}
+
+.gauge-cell {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.gauge-cell figcaption {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.gauge {
+  width: 96px;
+  height: 96px;
+  line-height: 0;
+  border-radius: 50%;
+  /* Lifts the dial face off the panel and makes the bezel read as a ring. */
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 2px 8px rgba(0,0,0,0.45);
+}
+.gauge canvas { width: 100%; height: 100%; display: block; border-radius: 50%; }
+
+/* Responsive: shrink the dials, never wrap to a second row.
+   The 96 px base is declared in `.gauge` above rather than after these
+   queries — it used to sit below them, where it silenced every one, so the
+   cluster stayed 96 px wide at 1366 and ran under the bottom-left status bar.
+   `--instr-half` tracks each size so the status bar knows how much room the
+   cluster takes and can stay clear of it. */
+@media (max-width: 1600px) {
+  :root { --instr-half: 265px; }
+  .gauge { width: 74px; height: 74px; } .sixpack { gap: 9px; }
+}
+@media (max-width: 1360px) {
+  :root { --instr-half: 230px; }
+  .gauge { width: 64px; height: 64px; } .sixpack { gap: 7px; }
+  .gauge-cell figcaption { font-size: 8px; }
+}
+@media (max-width: 1150px) { :root { --instr-half: 200px; } .gauge { width: 55px; height: 55px; } }
+/* Tighter status bar on narrow screens so it keeps to one line for longer. */
+@media (max-width: 1440px) {
+  .titlebar { font-size: 10px; gap: 7px; padding: 3px 8px; }
+}
+@media (max-height: 740px) { .gauge { width: 60px; height: 60px; } }
+
+/* ── Cockpit discoverability hint ─────────────────────────────────────── */
+.hints {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  justify-self: center;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: rgba(10, 14, 18, 0.66);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  font-size: 11px;
+  color: #9fb4c6;
+  animation: hintfade 0.5s ease both;
+}
+.hints strong {
+  color: #cfe3f7;
+  letter-spacing: 0.1em;
+  font-size: 10px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+@keyframes hintfade { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; } }
+
+/* H hides every overlay for an unobstructed view; I toggles the 2D six-pack,
+   which is redundant in cockpit view where the real panel is visible. */
+.hud.hidden > *:not(.titlebar) { display: none; }
+.hud.hidden .titlebar { opacity: 0.35; }
+
+/* ── Flight-control axes (elevator / aileron / rudder) ────────────────── */
+/* These are interactive, so they need a real hit area — the old 4 px bar was
+   unusable even once it had handlers. */
+.surface .track {
+  height: 14px;
+  background: #11181f;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  /* `ew-resize` (the double-headed arrow) reads as "drag this edge to resize a
+     pane", which is not what this does. A grab cursor says "pick this up". */
+  cursor: grab;
+  touch-action: none;          /* let us handle the drag, not the browser */
+}
+.surface .track:active, .surface .track.dragging { cursor: grabbing; }
+.surface .track:hover { border-color: var(--line-strong); }
+.surface .track.dragging { border-color: var(--accent); background: #16202a; }
+.surface .track::after { top: 2px; height: 10px; }
+
+/* COMMANDED position — the thing being dragged. */
+.surface .knob {
+  top: 2px; width: 10px; height: 10px; margin-left: -5px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.45);
+  pointer-events: none;
+}
+/* ACTUAL surface position reported by JSBSim, behind the knob. */
+.surface .actual {
+  position: absolute; left: 50%; top: 4px;
+  width: 2px; height: 6px; margin-left: -1px;
+  background: #e8b24a;
+  pointer-events: none;
+}
+
+/* ── Compact rail ─────────────────────────────────────────────────────── */
+/* MEASURED: at 1600x900 the rail content was 825 px in a 750 px box, so the
+   rudder axis sat below the fold and could not be reached at all. These rules
+   bring the content inside 618 px, which fits 1366x768. */
+.right-rail { gap: 6px; }
+.panel { padding: 7px 9px; }
+.telemetry table { line-height: 1.25; }
+.telemetry td { padding: 0; }
+.row { margin: 4px 0; }
+.surfaces { margin-top: 6px; }
+.surface { margin: 3px 0; }
+.keys { margin-top: 6px; padding-top: 5px; }
+.keys summary { cursor: pointer; color: var(--accent); outline: none; }
+.flags { margin-bottom: 4px; }
+.perf { margin-top: 5px; }
+
+/* ── Keyboard reference ───────────────────────────────────────────────── */
+/* Generated from the bindings, so it lists whatever the input manager
+   actually implements rather than a hand-maintained paragraph that drifts. */
+.keyhelp { display: grid; gap: 2px; margin-top: 4px; }
+.keyhelp > div {
+  display: flex; gap: 6px; align-items: baseline; font-size: 10px;
+  margin: 2px 0; min-width: 0;
+}
+.keyhelp kbd {
+  /* Shrinkable: the key column used to be a hard 74 px, which forced the
+     description out of the card on a narrow rail. */
+  flex: 0 1 74px; min-width: 0; text-align: center;
+  background: #11181f; border: 1px solid var(--line);
+  border-radius: 3px; padding: 1px 3px; font-family: inherit; font-size: 10px;
+  color: #cfe0ef; overflow-wrap: anywhere;
+}
+.keyhelp span { color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
+
+/* ── Annunciators ─────────────────────────────────────────────────────── */
+/* Rendered only when a condition is active. An empty annunciator panel is the
+   normal state of an aeroplane; a grid of unlit boxes would imply otherwise. */
+.annunciators { display: flex; flex-direction: column; gap: 4px; }
+.annunciator {
+  padding: 4px 8px; border: 1px solid; border-radius: 3px;
+  font-size: 11px; letter-spacing: 0.08em; text-align: center;
+}
+.annunciator.warning { animation: annunc-flash 1s steps(1) infinite; }
+@keyframes annunc-flash { 50% { filter: brightness(0.55); } }
+
+/* ── Audio mixer ──────────────────────────────────────────────────────── */
+/* The category names ("environment", "interaction") are longer than the
+   58 px label column the generic .row rule assumes, which pushed the slider
+   and its readout past the right edge of the card. Here the label gets its
+   own measured column, the slider absorbs the slack, and the readout is
+   allowed to keep its full width. */
+.audio-panel .row { margin: 5px 0; gap: 6px; }
+.audio-panel .row > .dim:first-child {
+  width: 68px; flex: 0 0 68px; overflow-wrap: anywhere;
+}
+.audio-panel input[type="range"] { flex: 1 1 0; min-width: 0; accent-color: var(--accent); }
+.audio-panel .val { flex: 0 0 22px; width: 22px; min-width: 22px; text-align: right; }
+.tiny-btn {
+  padding: 0 5px; font-size: 10px; background: transparent;
+  border: 1px solid var(--line); border-radius: 3px; color: var(--dim);
+}
+
+/* ── Checklists ───────────────────────────────────────────────────────── */
+/* Status colour comes from the engine's evaluation of actual aircraft state.
+   There is deliberately no control here that can turn a red line green. */
+/* Closed, the card is nothing but its header and its show button — the same
+   shape as the keyboard card. It must NOT claim the rail's leftover height,
+   which is what drew a tall empty box under the audio panel. */
+.checklist-panel { flex: 0 0 auto; }
+.checklist-panel.open {
+  /* Open, it absorbs whatever height the rail has left and scrolls INSIDE
+     itself, so the card is always whole and its header always visible —
+     rather than a fixed vh cap that can hang past the bottom of the rail. */
+  flex: 1 1 auto;
+  min-height: 92px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+/* `flex: 1 1 0` + `min-width: 0` — a <select> otherwise refuses to shrink
+   below the width of its longest option ("Preflight Inspection"), which
+   pushed the ▶ button past the edge of the card. */
+.checklist-select {
+  flex: 1 1 0; min-width: 0; font: inherit; font-size: 11px; background: #11181f;
+  color: #cfe0ef; border: 1px solid var(--line); border-radius: 3px; padding: 1px 3px;
+}
+.checklist-panel .row > .tiny-btn { flex: 0 0 auto; }
+.checklist-progress {
+  display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline;
+  margin: 5px 0; font-size: 11px;
+}
+.checklist-items { list-style: none; margin: 0; padding: 0; }
+.checklist-items > li { margin-bottom: 4px; min-width: 0; }
+/* The rail is narrow and the required-setting text is long ("FREE AND
+   CORRECT"), so the line WRAPS rather than running off the edge of the card.
+   `min-width: 0` is what lets a flex item shrink below its content width —
+   without it the label refuses to give ground and the requirement is pushed
+   out of the panel entirely. */
+.cl-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  align-items: baseline;
+  font-size: 11px;
+}
+.cl-dot { flex: 0 0 9px; }
+.cl-label { flex: 1 1 auto; min-width: 0; color: #cfe0ef; overflow-wrap: anywhere; }
+/* When it cannot share the line it drops to the next one, still right-aligned
+   under the label, which is how a printed checklist reads anyway. */
+.cl-req {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--dim);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+.cl-detail { margin: 1px 0 0 14px; font-size: 10px; overflow-wrap: anywhere; }
+.cl-pass .cl-label { color: var(--dim); }
+.cl-not_simulated .cl-label { color: #5a6b7c; text-decoration: line-through; }
+.cl-source, .cl-disclaimer { margin-top: 5px; line-height: 1.35; }
+
+/* ── Live Voice Instructor ────────────────────────────────────────────── */
+.instructor-panel .inst-body { display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px; }
+.instructor-panel .inst-stage {
+  display: flex; justify-content: space-between; font-size: 10px;
+  color: var(--accent); letter-spacing: 0.04em;
+}
+.instructor-panel .inst-callout {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 5px 7px; border-radius: 4px;
+  background: rgba(16, 40, 58, 0.75); border: 1px solid #2d5a7e;
+  font-size: 11px; color: #eef4fa;
+}
+.instructor-panel .inst-callout.urgent {
+  background: rgba(92, 29, 29, 0.85); border-color: var(--bad); color: #fff;
+}
+.inst-kbd, .ib-key {
+  background: #0d2233; border: 1px solid var(--accent); color: #fff;
+  border-radius: 3px; padding: 1px 5px; font-family: inherit;
+  font-size: 10px; font-weight: 700; white-space: nowrap;
+}
+.inst-callout.urgent .inst-kbd, .instructor-banner.urgent .ib-key {
+  background: #401010; border-color: #ff9c9c;
+}
+.inst-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.inst-actions .tiny-btn.on { color: var(--ok); border-color: #1d5c38; background: #0f2a1b; }
+
+.instructor-banner {
+  grid-column: 2; grid-row: 1; align-self: start; justify-self: center;
+  margin-top: 6px; padding: 7px 14px; border-radius: 6px;
+  background: rgba(13, 21, 30, 0.84); border: 1px solid rgba(77, 184, 255, 0.55);
+  backdrop-filter: blur(8px); box-shadow: var(--shadow); pointer-events: none;
+  max-width: min(560px, 90%);
+}
+.instructor-banner.urgent {
+  background: rgba(78, 18, 18, 0.9); border-color: var(--bad);
+}
+.ib-top {
+  display: flex; justify-content: space-between; gap: 14px;
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 3px;
+}
+.instructor-banner.urgent .ib-top { color: #ffb4b4; }
+.ib-target { color: var(--dim); font-variant-numeric: tabular-nums; }
+.ib-main { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #fff; }

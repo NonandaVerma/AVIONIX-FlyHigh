@@ -1,0 +1,363 @@
+/**
+ * FLIGHT DYNAMICS WORKER — the authoritative aircraft state.
+ *
+ * Runs JSBSim (WASM) at a fixed 120 Hz on its own thread. The main thread can
+ * never reach in: the only channel is a control message in and a packed
+ * telemetry array out. That makes the brief's Rule 4 ("the rendering engine
+ * never determines flight physics") structurally true rather than merely
+ * intended.
+ *
+ * Verified end to end in Milestone 1 — see docs/implementation/milestone-1-jsbsim-wasm.md
+ */
+import { JSBSimSdk } from '@0x62/jsbsim-wasm';
+import { T, TELEMETRY_SOURCES, CONTROL_DEFAULTS } from '../telemetry.js';
+import { createElectricalFuelSystem } from '../systems/electricalFuel.js';
+
+const SIM_RATE = 120;
+const DT = 1 / SIM_RATE;
+const STEP_MS = DT * 1000;
+const MAX_CATCHUP_MS = 250; // after a stall, drop time rather than spiral
+
+const BASE = '/aircraft-configs/';
+
+/**
+ * Selectable aircraft configurations.
+ *
+ * `c172s` is PRODUCTION (promoted in Phase 1d). `c172p` is retained as the
+ * LEGACY regression baseline — it is the configuration every pre-Phase-1d test
+ * result was measured against, so deleting it would destroy the ability to
+ * reproduce them.
+ *
+ * Either is reachable by explicit request from the client (`?aircraft=c172p`);
+ * nothing switches implicitly.
+ */
+const AIRCRAFT = {
+  c172p: {
+    model: 'c172p',
+    dir: 'aircraft/c172p',
+    files: [
+      'aircraft/c172p/c172p.xml',
+      'aircraft/c172p/reset00.xml',
+      'aircraft/c172p/reset01.xml',
+      'engine/eng_io320.xml',
+      'engine/prop_75in2f.xml',
+    ],
+  },
+  c172s: {
+    model: 'c172s',
+    dir: 'aircraft/c172s',
+    files: [
+      'aircraft/c172s/c172s.xml',
+      'aircraft/c172s/reset00.xml',
+      'aircraft/c172s/reset01.xml',
+      'engine/engIO360C.xml',
+      'engine/prop_Clark_Y7570.xml',
+    ],
+  },
+};
+
+/**
+ * The production default.
+ *
+ * Promoted from `c172p` to `c172s` in Phase 1d, after the candidate was
+ * measured against the POH in Phases 1b and 1c:
+ *   correct engine (IO-360, 360 in3, 180 hp), correct fuel (56 gal), correct
+ *   empty weight (1680 lb), stalls within 4-6% of the POH, and it out-climbs
+ *   and out-cruises the old configuration while carrying 616 lb more.
+ *
+ * KNOWN LIMITATION, deliberately shipped: best rate of climb measures 498 fpm
+ * against a POH 730 fpm. Phase 1c proved this is NOT drag — the airframe's L/D
+ * is a correct 10.5 — but the inherited JSBSim piston model delivering 121.6 hp
+ * of its 180 hp rating. The old configuration suffers the same fault more
+ * severely. See docs/research/c172s-phase1c-drag-calibration.md.
+ *
+ * `c172p` remains loadable as the legacy regression baseline. Rolling back is
+ * a one-word change to this constant.
+ */
+const DEFAULT_AIRCRAFT = 'c172s';
+let aircraft = AIRCRAFT[DEFAULT_AIRCRAFT];
+
+let sdk = null;
+let timer = null;
+let accumulator = 0;
+let lastWall = 0;
+let paused = true;
+let origin = null;
+let stepCount = 0;
+let worstStepMs = 0;
+
+const controls = { ...CONTROL_DEFAULTS };
+
+/**
+ * Electrical and fuel-valve systems, which JSBSim's c172 configuration does
+ * not model. Lives here, inside the worker, so it can GATE what JSBSim
+ * receives — a master switch that does not disable the starter would be a
+ * decoration, not a system. See simulation/systems/electricalFuel.js.
+ */
+const systems = createElectricalFuelSystem();
+/** Latest systems output, published into telemetry each batch. */
+let systemsState = {
+  starterAllowed: false, mixture: 1, busVolts: 0, busAmps: 0,
+  batteryCharge: 1, avionicsPowered: false,
+};
+/** Previous values of the discrete flags, for edge detection. */
+const prevFlags = { onGround: null, engineRunning: null, stallWarn: null };
+
+// A fresh buffer per batch. Transferring detaches the array, so reusing a pool
+// would hand back detached memory; at 264 bytes and ~125 batches/s the
+// allocation is irrelevant, and correctness beats cleverness here.
+
+const post = (type, payload = {}) => self.postMessage({ type, ...payload });
+const P = (k) => sdk.getPropertyValue(k);
+const S = (k, v) => sdk.setPropertyValue(k, v);
+
+// ── Initialisation ──────────────────────────────────────────────────────────
+
+async function init(startPosition, aircraftId) {
+  // An unknown id must fail loudly rather than silently flying the default: a
+  // test that believes it measured the candidate but measured production
+  // would be worse than no test at all.
+  if (aircraftId) {
+    if (!AIRCRAFT[aircraftId]) throw new Error(`Unknown aircraft configuration "${aircraftId}"`);
+    aircraft = AIRCRAFT[aircraftId];
+  }
+
+  sdk = await JSBSimSdk.create({
+    // Must be explicit: the SDK's default "/wasm/jsbsim_wasm.mjs" breaks under
+    // Node on Windows, and being explicit documents what has to be served.
+    moduleUrl: new URL('/wasm/jsbsim_wasm.mjs', self.location.origin).href,
+    wasmUrl: new URL('/wasm/jsbsim_wasm.wasm', self.location.origin).href,
+  });
+
+  sdk.mkdir(aircraft.dir);
+  sdk.mkdir('engine');
+  sdk.mkdir('systems'); // no systems file is needed, but the path must exist
+
+  for (const file of aircraft.files) {
+    const res = await fetch(BASE + file);
+    if (!res.ok) throw new Error(`Failed to fetch ${file}: HTTP ${res.status}`);
+    sdk.writeDataFile(file, new Uint8Array(await res.arrayBuffer()));
+  }
+
+  sdk.configurePaths({ aircraftPath: 'aircraft', enginePath: 'engine', systemsPath: 'systems' });
+  if (!sdk.loadModelWithOptions(aircraft.model)) {
+    throw new Error(`JSBSim could not load the ${aircraft.model} model`);
+  }
+
+  origin = startPosition;
+  sdk.setDt(DT);
+  resetToStart();
+
+  post('ready', { simRate: SIM_RATE, telemetry: snapshot(), aircraft: aircraft.model });
+}
+
+/** Place the aircraft at the runway threshold, cold and dark, brakes set. */
+function resetToStart() {
+  S('ic/lat-gc-deg', origin.latDeg);
+  S('ic/long-gc-deg', origin.lonDeg);
+  S('ic/terrain-elevation-ft', origin.fieldElevationFt);
+  S('ic/h-agl-ft', 4.43); // gear-extended height; JSBSim settles onto the springs
+  S('ic/psi-true-deg', origin.runwayHeadingDeg);
+  S('ic/phi-deg', 0);
+  S('ic/theta-deg', 0);
+  S('ic/u-fps', 0);
+  S('ic/v-fps', 0);
+  S('ic/w-fps', 0);
+  if (!sdk.runIc()) throw new Error('JSBSim runIc() failed');
+
+  Object.assign(controls, CONTROL_DEFAULTS);
+  systems.reset();
+  systemsState = systems.step(controls, 0, 0);
+  applyControls();
+  // Let the gear springs settle before anyone looks at the state.
+  for (let i = 0; i < 240; i++) sdk.run();
+
+  prevFlags.onGround = null;
+  prevFlags.engineRunning = null;
+  prevFlags.stallWarn = null;
+}
+
+// ── Controls in ─────────────────────────────────────────────────────────────
+
+function applyControls() {
+  const c = controls;
+  // JSBSim's elevator command is negative for nose-up, and its rudder command
+  // is negative for nose-right (Cndr < 0). Invert both once here so +1 = nose up / nose right.
+  S('fcs/elevator-cmd-norm', -c.elevator);
+  S('fcs/aileron-cmd-norm', c.aileron);
+  S('fcs/rudder-cmd-norm', -c.rudder);
+  S('fcs/pitch-trim-cmd-norm', -c.elevatorTrim);
+  S('fcs/throttle-cmd-norm', c.throttle);
+  // Mixture comes from the SYSTEMS model, not straight from the command: a
+  // closed fuel valve starves the engine regardless of where the red knob is.
+  S('fcs/mixture-cmd-norm', systemsState.mixture);
+  S('fcs/flap-cmd-norm', c.flap);
+  S('gear/gear-cmd-norm', c.gear);
+
+  const brake = Math.max(c.brake, c.parkingBrake);
+  S('fcs/left-brake-cmd-norm', brake);
+  S('fcs/right-brake-cmd-norm', brake);
+  S('fcs/center-brake-cmd-norm', brake);
+
+  S('propulsion/magneto_cmd', c.magnetos);
+  // The starter only turns if the electrical system can turn it. Without the
+  // master on, or with a flat battery, cranking does nothing — which is the
+  // whole point of having a master switch.
+  S('propulsion/starter_cmd', systemsState.starterAllowed ? c.starter : 0);
+}
+
+// ── Telemetry out ───────────────────────────────────────────────────────────
+
+function snapshot() {
+  const buf = new Float64Array(T.LENGTH);
+
+  // Systems state. Not from JSBSim — it does not model any of this — but from
+  // our own systems model, which is just as authoritative for these values
+  // and, crucially, is what gates the FDM inputs above.
+  buf[T.BUS_VOLTS] = systemsState.busVolts;
+  buf[T.BUS_AMPS] = systemsState.busAmps;
+  buf[T.BATTERY_PCT] = systemsState.batteryCharge;
+  buf[T.MASTER_ON] = controls.master ? 1 : 0;
+  buf[T.ALTERNATOR_ON] = controls.alternator ? 1 : 0;
+  buf[T.AVIONICS_ON] = systemsState.avionicsPowered ? 1 : 0;
+  buf[T.FUEL_SELECTOR] = controls.fuelSelector ?? 3;
+  buf[T.MAGNETOS_POS] = controls.magnetos ?? 0;
+
+  for (let i = 0; i < TELEMETRY_SOURCES.length; i++) {
+    const [slot, prop, scale] = TELEMETRY_SOURCES[i];
+    buf[slot] = P(prop) * scale;
+  }
+  // EGT and CHT come out of JSBSim in degF; convert to K here. Oil
+  // TEMPERATURE is deliberately not read: c172p returns a constant 0 for it,
+  // so there is nothing to display and we will not invent a value.
+  const f2k = (f) => ((f - 32) * 5) / 9 + 273.15;
+  buf[T.EGT] = f2k(P('propulsion/engine[0]/egt-degF'));
+  buf[T.CHT] = f2k(P('propulsion/engine[0]/cht-degF'));
+
+  const wow = P('gear/unit[0]/WOW') + P('gear/unit[1]/WOW') + P('gear/unit[2]/WOW');
+  buf[T.ON_GROUND] = wow > 0 ? 1 : 0;
+  // "Running" must mean COMBUSTION, not "the crankshaft is turning". The
+  // starter motors this engine to ~530 RPM with the magnetos off, so an
+  // RPM threshold reports a running engine while it is merely being cranked —
+  // which made the UI cut the starter early and the engine die every time.
+  // Shaft power is the clean discriminator: it is -1.5 hp while motoring
+  // (the engine is a drag) and about +11.5 hp once it is actually firing.
+  // JSBSim's own propulsion/engine[0]/running flag is not updated for this
+  // model, so it cannot be used. Measured in experiments/jsbsim-poc/magneto-test.mjs.
+  // JSBSim's own Running flag. NOT power-hp and NOT rpm: while the starter
+  // cranks, the engine is being turned by the motor and already shows ~2.3 hp
+  // and a few hundred RPM without having fired. Measured on c172p: set-running
+  // stays 0 through the crank and flips to 1 the instant it catches (t=3 s,
+  // 1207 RPM). Using power-hp made the start sequence think it had succeeded
+  // immediately, release the starter, and the engine died every time.
+  buf[T.ENGINE_RUNNING] = P('propulsion/engine[0]/set-running') > 0.5 ? 1 : 0;
+  // c172p has no stall-warner property; derive it. ~15° is the C172 stall alpha,
+  // warn a couple of degrees early as the real vane-operated horn does.
+  buf[T.STALL_WARN] = buf[T.ALPHA] > 0.227 && buf[T.ON_GROUND] === 0 ? 1 : 0;
+
+  return buf;
+}
+
+/** Emit only on change, so React re-renders stay rare. */
+function emitEdges(buf) {
+  const flags = {
+    onGround: buf[T.ON_GROUND] === 1,
+    engineRunning: buf[T.ENGINE_RUNNING] === 1,
+    stallWarn: buf[T.STALL_WARN] === 1,
+  };
+  for (const key of Object.keys(flags)) {
+    if (prevFlags[key] !== flags[key]) {
+      if (prevFlags[key] !== null) post('event', { event: key, value: flags[key] });
+      prevFlags[key] = flags[key];
+    }
+  }
+}
+
+// ── The fixed-step loop ─────────────────────────────────────────────────────
+
+function tick() {
+  if (paused || !sdk) return;
+
+  const now = performance.now();
+  accumulator = Math.min(accumulator + (now - lastWall), MAX_CATCHUP_MS);
+  lastWall = now;
+
+  const t0 = performance.now();
+  let steps = 0;
+  while (accumulator >= STEP_MS) {
+    // Systems first: they decide what JSBSim is allowed to see this step.
+    systemsState = systems.step(controls, P('propulsion/engine[0]/engine-rpm'), DT);
+    applyControls();
+    sdk.run();
+    accumulator -= STEP_MS;
+    stepCount++;
+    steps++;
+  }
+  if (steps === 0) return;
+
+  worstStepMs = Math.max(worstStepMs, (performance.now() - t0) / steps);
+
+  const buf = snapshot();
+  emitEdges(buf);
+  self.postMessage(
+    {
+      type: 'telemetry',
+      buffer: buf,
+      alpha: accumulator / STEP_MS,
+      stepCount,
+      worstStepMs,
+    },
+    [buf.buffer],
+  );
+}
+
+// ── Message handling ────────────────────────────────────────────────────────
+
+self.onmessage = async ({ data }) => {
+  try {
+    switch (data.type) {
+      case 'init':
+        await init(data.payload, data.aircraft);
+        break;
+
+      case 'start':
+        if (paused) {
+          paused = false;
+          lastWall = performance.now();
+          accumulator = 0;
+          // 8 ms: faster than the 120 Hz batch so the accumulator stays small.
+          timer = setInterval(tick, 8);
+        }
+        break;
+
+      case 'pause':
+        paused = true;
+        clearInterval(timer);
+        timer = null;
+        break;
+
+      case 'controls':
+        Object.assign(controls, data.payload);
+        break;
+
+      case 'reset':
+        resetToStart();
+        post('event', { event: 'reset', value: true });
+        break;
+
+      // Debug aid: read arbitrary JSBSim properties by name. Invaluable when
+      // the aircraft misbehaves, because it shows what JSBSim actually thinks
+      // rather than what we believe we commanded.
+      case 'probe':
+        post('probe', {
+          values: Object.fromEntries(data.payload.map((k) => [k, P(k)])),
+          controls: { ...controls },
+        });
+        break;
+    }
+  } catch (err) {
+    paused = true;
+    clearInterval(timer);
+    post('error', { message: err?.message ?? String(err), stack: err?.stack });
+  }
+};

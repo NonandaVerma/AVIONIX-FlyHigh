@@ -1,0 +1,52 @@
+/**
+ * Mounts the input manager and wires its non-aircraft actions to the store.
+ *
+ * All the keyboard logic lives in InputManager.js; this is only the React
+ * seam. The name is unchanged because App.jsx already calls it, and a rename
+ * would have been churn for its own sake.
+ *
+ * ── What moved, and why ──
+ * This file used to BE the keyboard system: a `switch` on key codes that wrote
+ * to `useSimStore` and to `simulation` separately, in that order, for each
+ * control. That is how the two states drifted apart. Every aircraft control
+ * now goes through `aircraftControls.js`, which owns the state and mirrors it
+ * to the store in one place.
+ *
+ * The non-aircraft actions — camera, pause, HUD, terrain, reset — stay here,
+ * because they genuinely are UI state and belong to the store.
+ */
+import { useEffect } from 'react';
+import { simulation } from '../simulation/runtime/SimulationClient.js';
+import { useSimStore } from '../store/useSimStore.js';
+import { createInputManager } from './InputManager.js';
+
+export { KEY_BINDINGS_HELP } from './keyBindings.js';
+
+export function useKeyboardControls() {
+  useEffect(() => {
+    const store = useSimStore.getState;
+
+    const manager = createInputManager({
+      togglePause: () => {
+        if (store().paused) { simulation.resume(); store().setPaused(false); }
+        else { simulation.pause(); store().setPaused(true); }
+      },
+      cycleCamera: () => store().cycleCamera(),
+      resetFlight: () => simulation.reset(),
+      toggleInstruments: () => store().toggleInstruments(),
+      togglePanels: () => store().togglePanels(),
+      toggleTerrain: () => store().toggleRealTerrain(),
+      cycleMapRange: (dir) => store().cycleMapRange(dir),
+    });
+
+    manager.start();
+    // Dev handle so the verification scripts can read which keys the manager
+    // believes are held — the difference between "the test pressed a key" and
+    // "the simulator received it".
+    if (import.meta.env.DEV) window.__input = manager;
+    return () => {
+      manager.stop();
+      if (import.meta.env.DEV) delete window.__input;
+    };
+  }, []);
+}

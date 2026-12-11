@@ -1,0 +1,69 @@
+# Development Roadmap
+
+**Last Reconciled:** 2026-12-11  
+**Sequencing Principle:** Ordered strictly by technical dependencies — correctness fixes and atmospheric physics before IFR radio navigation, coupled autopilot, and global multi-airport operations. Nothing currently working (`fdm.worker.js`, `electricalFuel.js`, `warnings.js`, `audioManager.js`, `checklists/`, `navigationState.js`, `InstructorPanel.jsx`, `RealTerrain.jsx`) is proposed for replacement.
+
+---
+
+## Baseline Already Achieved (Phases 0–H + Four-Zone UI + Instructor)
+
+- **Core Physics & Airframe:** 120 Hz JSBSim WASM worker (`c172s` production default), KR articulated 3D exterior & cockpit, unified input/axis arbitration (`KeyO` magnetos included), battery/alternator/fuel-valve systems.
+- **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`128` regional US airports), COM1/NAV1/XPDR state.
+- **Immersion & Training:** 9 hysteresis annunciators, procedural Web Audio engine/wind/stall/flap/click voices, 9 state-verified POH checklists (53 items), four-zone symmetric HUD, and read-only instant-banner Flight Instructor.
+
+---
+
+## Recommended Next Phase: Phase 1-Next — Correctness Stabilization & JSBSim Atmospheric Weather
+
+**Why this must come next:**  
+1. Pilots currently fly in **permanent calm 1976 ISA air** (`0 kt` wind, `0` turbulence, static windsock), which prevents crosswind takeoffs/landings, altimetry/QNH training (`ALTIMETER` checklist stays manual), and wind-drift practice.
+2. Five concrete UI/instrument bugs directly contradict pilot inputs or readings (`BracketLeft`/`BracketRight` collision with camera glance, `sixPack.js` ignoring `baroInHg` & retaining C172P limits, `ControlStrip.jsx`/`KrControls.jsx` bypassing `aircraftControls.js`, and stale `ATTRIBUTION.txt`).
+3. Coupled autopilot, VOR/ILS navigation, and airport operations all depend on stable wind/turbulence physics and clean instrument/control wiring.
+
+### Objective
+Eliminate remaining active cockpit/input defects and wire real runtime atmospheric conditions (wind, gusts, turbulence, QNH, OAT) into JSBSim and cockpit visuals.
+
+### Scope & Remaining Work
+1. **Fix Active Defects ([`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) D1–D5, E1):**
+   - Separate MFD zoom `[`/`]` from `CameraRig.jsx` `BracketLeft`/`BracketRight` glance keys (`D1`).
+   - Connect `sixPack.js` `altimeter` to `indicatedAltitudeFt()` and update ASI arcs & `fuelGauge` cap (`152.4 kg`) for `c172s` (`D2`, `D3`).
+   - Route `ControlStrip.jsx` and `KrControls.jsx` parking brake through `aircraftControls.js`, and separate `GRABS.ignition` from running `runStartSequence()` (`D4`, `D5`).
+   - Verify TonyWony KR GLB Sketchfab licence and update `public/models/aircraft/cessna-172/ATTRIBUTION.txt` (`E1`), plus remove dead `!KR_COCKPIT` code (`E4`).
+2. **Weather & Wind Injection (`weatherState.js` + `fdm.worker.js`):**
+   - Inject JSBSim runtime atmosphere properties (`atmosphere/wind-north-fps`, `wind-east-fps`, `wind-down-fps`, turbulence, QNH sea-level pressure, OAT temperature) from presets (Calm, Light Breeze, KHAF Coastal Crosswind 15G22 kt, IMC ceiling) and optional live public `aviationweather.gov` METAR fetch (free, no key).
+   - Animate the 3D windsock (`AirportStructures.jsx`) from actual live wind speed/direction and couple dynamic `ALTIMETER` QNH verification (`definitions.js`).
+3. **Optional Physics Approval Track (`P1`, `P2`):**
+   - Subject to explicit developer approval before modifying XML: diagnose/tune `engIO360C.xml` power lapse (`121.6 → 144 hp` @ 2,000 ft) and implement JSBSim left/right fuel tank feed selection.
+
+### Dependencies
+- Zero external paid dependencies; uses existing `fdm.worker.js` property bridge and `AirportStructures.jsx`.
+
+### Acceptance Criteria & Verification
+- Pressing `[` / `]` zooms the MFD range **without** panning pilot head yaw (`verify-phase-e.mjs` + camera assertion).
+- Setting Kollsman `30.42 inHg` moves **both** PFD and standby/2D `sixPack.js` altimeters by `+500 ft`.
+- Setting `15 kt` crosswind in `fdm.worker.js` visibly deflects ground track vs heading in flight, animates the windsock proportionally, and maintains steady aerodynamic ground handling without console/worker errors.
+- Automated checks pass in headless Chromium (`verify-ui-layout`, `verify-phase-e`, `verify-phase-g`, `verify-phase-h-checklists`, `verify-instructor`) + manual pilot verification flight with wind enabled.
+
+---
+
+## Subsequent Phases (Dependency-Ordered)
+
+### Phase 2-Next: Phase F Cockpit Systems & Core G1000 Interactive Controls
+- **Objective:** Complete remaining C172S cockpit systems (`Beacon`, `Landing`, `Strobe`, `Nav`, `Taxi`, `Pitot Heat`, standby battery) in `electricalFuel.js` + `KrSwitches.jsx` (unlocking the 4 `NOT_SIMULATED` Phase H checklist items), add a minimal G1000 bezel/softkey UI for multi-leg FPL entry, `searchNav()`, and 4-digit XPDR squawk entry, add Gamepad API + differential toe brakes (`InputManager.js`), and add procedural touchdown/ground-roll rumble audio.
+- **Dependencies:** Phase 1-Next stabilization (`D1`–`D5`); weather/temperature if pitot icing is modelled.
+
+### Phase 3-Next: Coupled Autopilot & Day/Night Visibility
+- **Objective:** Port/adapt a clean `HDG`, `ALT`, `VS`, and `GPS NAV` two-axis autopilot into `src/navigation/autopilot.js` claiming axes strictly via `axisOwnership.js` and gated by `T.AVIONICS_ON`; add time-of-day sky lighting, cockpit panel backlighting, runway edge/PAPI lights, and dynamic fog visibility tied to weather ceiling/visibility.
+- **Dependencies:** Weather QNH/wind (Phase 1-Next) & electrical lighting circuits (Phase 2-Next).
+
+### Phase 4-Next: Global Multi-Airport Architecture & Real Surface Geometry
+- **Objective:** Replace hardcoded `KHAF` startup/rendering assumptions with chunked global OurAirports airport/runway indexing, floating-origin ECEF↔ENU rebasing (`geodeticToEnu` + EGM96 ellipsoidal alignment), non-CONUS imagery fallback (NASA GIBS / Sentinel-2 cloudless) + optional local tile cache, active `TileFlatteningPlugin` runway polygons, and JSBSim local terrain heightfield feeding for off-airport ground elevation.
+- **Dependencies:** Core navigation/weather phases complete.
+
+### Phase 5-Next: Real IFR Navaids, Signal Simulation & Instrument Procedures
+- **Objective:** Add global VOR/VORTAC/NDB/DME/ILS/fixes database (`OurAirports navaids.csv` / OpenAIP / FAA CIFP), line-of-sight VHF/GS signal simulation wired to `radioState.js` + Morse ident audio via `audioManager.js`, HSI OBS/TO-FROM & glideslope needles on PFD, autopilot `APR`/`LOC`/`GS` tracking, and SID/STAR/IAP procedure legs.
+- **Dependencies:** Phase 4-Next global dataset + Phase 3-Next autopilot & IMC weather.
+
+### Phase 6-Next: Airport Ground Operations, Traffic & ATC
+- **Objective:** Parse OSM/airport ground topology (named taxiways, hold-short lines, parking stands), implement runway occupancy/incursion state, add local AI pattern traffic + optional OpenSky ADS-B feed on MFD, and build a state-aware ATC controller (ATIS, Ground, Tower) with optional COM voice/text interaction over real tuned frequencies.
+- **Dependencies:** Phase 4-Next multi-airport topology + Phase 2-Next/5-Next radio audio routing.

@@ -1,0 +1,15 @@
+egm96-15.pgm — EGM96 geoid, 15-arc-minute grid (1440 x 721, 16-bit)
+
+Source : GeographicLib geoid distribution
+         https://sourceforge.net/projects/geographiclib/files/geoids-distrib/
+Data   : NGA EGM96 (Earth Gravitational Model 1996)
+
+Licence: the underlying EGM96 model is a US Government product and is in the
+         PUBLIC DOMAIN. GeographicLib itself is MIT. No account, API key or
+         payment is required to obtain or use this file.
+
+Accuracy (from the file's own header):
+  RMS bilinear error 0.040 m, max bilinear error 1.152 m
+
+Converts between orthometric heights (terrain elevation tiles, EGM96) and
+WGS84 ellipsoidal heights (JSBSim). See src/utils/geoid.js.

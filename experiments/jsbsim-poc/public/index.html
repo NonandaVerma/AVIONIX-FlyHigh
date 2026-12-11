@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JSBSim WASM POC — Cessna 172P in a Web Worker</title>
+<style>
+  body { font: 13px/1.5 ui-monospace, Consolas, monospace; background:#11151a; color:#cfe3f7; margin:0; padding:20px; }
+  h1 { font-size:15px; color:#8fd3ff; margin:0 0 4px; }
+  p.sub { color:#6b8299; margin:0 0 16px; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px; max-width:1100px; }
+  .cell { background:#1a2029; border:1px solid #273240; border-radius:6px; padding:8px 10px; }
+  .k { color:#6b8299; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .v { font-size:18px; color:#e8f3ff; }
+  #log { margin-top:16px; background:#0c1014; border:1px solid #273240; border-radius:6px;
+         padding:10px; max-width:1100px; height:260px; overflow:auto; white-space:pre-wrap; }
+  .ok { color:#6ee7a0; } .fail { color:#ff7a7a; } .info { color:#8fd3ff; }
+</style>
+</head>
+<body>
+<h1>JSBSim WASM — Cessna 172P, dedicated Web Worker, 120 Hz</h1>
+<p class="sub">Automated cold-start → taxi → takeoff → climb. No scripted movement: every number below comes from JSBSim.</p>
+<div id="grid"></div>
+<div id="log"></div>
+
+<script type="module">
+const FIELDS = [
+  ['sim time','SIM_TIME', v=>v.toFixed(1)+' s'],
+  ['alt MSL','ALT_MSL', v=>v.toFixed(0)+' m'],
+  ['alt AGL','ALT_AGL', v=>v.toFixed(0)+' ft'],
+  ['IAS','IAS', v=>v.toFixed(1)+' kt'],
+  ['vertical speed','VSPEED', v=>(v*60).toFixed(0)+' fpm'],
+  ['pitch','PITCH', v=>(v*57.2958).toFixed(1)+'°'],
+  ['bank','BANK', v=>(v*57.2958).toFixed(1)+'°'],
+  ['heading','HEADING', v=>((v*57.2958+360)%360).toFixed(0)+'°'],
+  ['alpha','ALPHA', v=>(v*57.2958).toFixed(1)+'°'],
+  ['engine RPM','RPM', v=>v.toFixed(0)],
+  ['throttle','THROTTLE', v=>(v*100).toFixed(0)+'%'],
+  ['on ground','ON_GROUND', v=>v?'YES':'NO'],
+];
+const grid = document.getElementById('grid'), logEl = document.getElementById('log');
+const cells = {};
+for (const [label,key,fmt] of FIELDS) {
+  const d = document.createElement('div'); d.className='cell';
+  d.innerHTML = `<div class="k">${label}</div><div class="v" id="c_${key}">—</div>`;
+  grid.appendChild(d); cells[key]={el:null,fmt};
+}
+for (const [,key] of FIELDS) cells[key].el = document.getElementById('c_'+key);
+
+let failures = 0;
+const log = (m,c='') => { logEl.innerHTML += `<span class="${c}">${m}</span>\n`; logEl.scrollTop=1e9; };
+const check = (label, cond, detail='') => {
+  if (!cond) failures++;
+  log(`[${cond?'  OK  ':' FAIL '}] ${label}${detail?' — '+detail:''}`, cond?'ok':'fail');
+  return cond;
+};
+
+const worker = new Worker('./fdm.worker.js', { type:'module' });
+let T=null, last=null, ready=false;
+const send=(type,payload)=>worker.postMessage({type,payload});
+
+worker.onmessage = (e) => {
+  const d = e.data;
+  if (d.type === 'error') { check('worker error: '+d.message, false); window.__done={failures}; return; }
+  if (d.type === 'ready') { T=d.layout; ready=true; log('JSBSim ready in worker, dt='+d.dt.toFixed(5)+'s','info'); runScenario(); return; }
+  if (d.type === 'telemetry') {
+    last = d.buffer; window.__steps=d.steps; window.__worstStepMs=d.worstStepMs;
+    for (const [,key,fmt] of FIELDS) cells[key].el.textContent = fmt(last[T[key]]);
+  }
+};
+
+const V = k => last ? last[T[k]] : 0;
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const DEG = 57.2958;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+async function runScenario() {
+  check('WASM module loaded and c172p initialised in a Web Worker', true);
+  send('start');
+  await sleep(500);
+
+  check('Simulation is advancing', V('SIM_TIME') > 0, V('SIM_TIME').toFixed(2)+' s');
+  check('Starts on the ground', V('ON_GROUND') === 1);
+  check('Engine starts off', V('RPM') < 10, V('RPM').toFixed(0)+' RPM');
+
+  log('\n--- engine start ---','info');
+  send('controls',{mixture:1, throttle:0.2, magnetos:3, starter:1});
+  await sleep(4000);
+  send('controls',{starter:0});
+  await sleep(1500);
+  check('Engine running at idle', V('RPM')>500 && V('RPM')<1500, V('RPM').toFixed(0)+' RPM');
+
+  log('\n--- takeoff roll ---','info');
+  send('controls',{brake:0, throttle:1.0});
+
+  // Closed-loop pilot: hold pitch, hold centreline. (Test harness, not the sim.)
+  const HDG=150; let liftIas=0, maxBank=0, maxAlpha=0, stalled=false;
+  const t0=performance.now();
+  while (performance.now()-t0 < 55000) {
+    const ias=V('IAS'), agl=V('ALT_AGL');
+    const target = ias<50 ? 0 : agl<50 ? 8 : 10;
+    const err = target - V('PITCH')*DEG;
+    send('controls',{
+      elevator: clamp(-(0.06*err), -1, 1),
+      aileron: clamp(-(0.04*(V('BANK')*DEG)), -0.6, 0.6),
+      rudder: clamp(-0.05*(((HDG - ((V('HEADING')*DEG+360)%360) + 540)%360)-180), -0.6, 0.6),
+    });
+    if (!liftIas && agl>15) { liftIas=ias; log(`lift-off at ${ias.toFixed(0)} kt IAS`,'info'); }
+    if (liftIas) {
+      maxBank=Math.max(maxBank,Math.abs(V('BANK')*DEG));
+      maxAlpha=Math.max(maxAlpha,V('ALPHA')*DEG);
+      if (V('ALPHA')*DEG>18) stalled=true;
+    }
+    await sleep(50);
+  }
+
+  log('\n--- results ---','info');
+  check('Aircraft took off', liftIas>0, liftIas?`${liftIas.toFixed(0)} kt`:'never left ground');
+  check('Rotation speed realistic (40–70 kt)', liftIas>40 && liftIas<70, liftIas.toFixed(1)+' kt');
+  check('Still airborne', V('ALT_AGL')>200, V('ALT_AGL').toFixed(0)+' ft AGL');
+  check('Still climbing', V('VSPEED')>0, (V('VSPEED')*60).toFixed(0)+' fpm');
+  check('Never stalled', !stalled, 'max alpha '+maxAlpha.toFixed(1)+'°');
+  check('Stayed upright', maxBank<20, 'max bank '+maxBank.toFixed(1)+'°');
+  check('Airspeed sane (50–100 kt)', V('IAS')>50 && V('IAS')<100, V('IAS').toFixed(1)+' kt');
+  check('Worst step within 8.33 ms budget', window.__worstStepMs<8.33, window.__worstStepMs.toFixed(4)+' ms');
+
+  send('stop');
+  log(`\n=== ${failures===0?'ALL CHECKS PASSED':failures+' CHECK(S) FAILED'} ===`, failures?'fail':'ok');
+  window.__done={failures};
+}
+
+send('init');
+</script>
+</body>
+</html>
