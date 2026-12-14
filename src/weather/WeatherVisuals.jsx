@@ -1,0 +1,282 @@
+/**
+ * WeatherVisualEngine — the rendering half.
+ *
+ * Replaces the hardcoded sky, lighting and cloud block that used to live in
+ * Airport.jsx. Same visual language, same values when there is no weather —
+ * but now every number comes from weatherVisualModel.js, which gets them from
+ * the weather engine.
+ *
+ * ── PERFORMANCE DISCIPLINE ──
+ * Two update paths, deliberately separated:
+ *
+ *   CONTINUOUS (fog colour/distances, light intensities) — mutated in place
+ *   inside useFrame, easing toward the target. No React involvement at all, so
+ *   a changing sky costs zero re-renders.
+ *
+ *   DISCRETE (how many cloud decks, sky shader parameters) — React state, but
+ *   updated only when a QUANTISED signature changes. Cloud cover drifting from
+ *   0.52 to 0.54 changes nothing; crossing from scattered to broken rebuilds
+ *   the decks once. In practice this is a handful of re-renders per flight.
+ *
+ * Nothing here is on a network path and nothing here fetches.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import { Sky, Cloud, Clouds } from '@react-three/drei';
+import * as THREE from 'three';
+
+import { weather } from './weatherRuntime.js';
+import { visualTargets, CLEAR_DAY } from './weatherVisualModel.js';
+
+/** Sun direction. Fixed for now — a day/night cycle is a separate feature. */
+const SUN_POSITION = [-260, 340, -220];
+
+/** Ease a value toward a target with a time constant, frame-rate independent. */
+const ease = (current, target, dt, tau = 1.5) =>
+  current + (target - current) * (1 - Math.exp(-dt / tau));
+
+/**
+ * Quantise the parts of the visual state that require a React re-render, so
+ * small fluctuations do not churn the tree.
+ */
+function discreteSignature(t) {
+  return [
+    t.cloudLayers,
+    Math.round((t.cloudOpacity ?? 0) * 10),
+    t.cloudBaseMslM == null ? 'x' : Math.round(t.cloudBaseMslM / 150),
+    Math.round((t.turbidity ?? 0) * 2),
+    Math.round((t.rayleigh ?? 0) * 50),
+    Math.round((t.mieCoefficient ?? 0) * 1000),
+    Math.round((t.rainRate ?? 0) * 8),
+    Math.round((t.snowRate ?? 0) * 8),
+  ].join('|');
+}
+
+/**
+ * Precipitation.
+ *
+ * A camera-locked box of points that fall and wrap. Cheap and honest: it is
+ * rain you fly through, not simulated droplet physics, and the particle COUNT
+ * is driven by the modelled precipitation rate so heavier rain looks heavier.
+ *
+ * Skipped entirely when the rate is zero — no geometry, no draw call, no
+ * per-frame work. That is the difference between a weather effect and a
+ * permanent performance cost.
+ */
+function Precipitation({ rate, snow }) {
+  const { camera } = useThree();
+  const ref = useRef();
+
+  const count = Math.round(rate * (snow ? 1400 : 2600));
+  const spread = snow ? 70 : 60;
+  const fallSpeed = snow ? 1.6 : 18;
+
+  const { positions, speeds } = useMemo(() => {
+    const p = new Float32Array(Math.max(1, count) * 3);
+    const s = new Float32Array(Math.max(1, count));
+    for (let i = 0; i < count; i++) {
+      p[i * 3] = (Math.random() - 0.5) * spread;
+      p[i * 3 + 1] = Math.random() * spread;
+      p[i * 3 + 2] = (Math.random() - 0.5) * spread;
+      s[i] = fallSpeed * (0.75 + Math.random() * 0.5);
+    }
+    return { positions: p, speeds: s };
+  }, [count, spread, fallSpeed]);
+
+  useFrame((_, dt) => {
+    if (!ref.current || count === 0) return;
+    const d = Math.min(dt, 0.1);
+    const arr = ref.current.geometry.attributes.position.array;
+    for (let i = 0; i < count; i++) {
+      arr[i * 3 + 1] -= speeds[i] * d;
+      if (snow) arr[i * 3] += Math.sin(arr[i * 3 + 1] * 0.3 + i) * 0.015;
+      if (arr[i * 3 + 1] < -spread * 0.5) {
+        arr[i * 3] = (Math.random() - 0.5) * spread;
+        arr[i * 3 + 1] = spread * 0.5;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * spread;
+      }
+    }
+    ref.current.geometry.attributes.position.needsUpdate = true;
+    // Follow the camera so the volume is always around the viewer.
+    ref.current.position.copy(camera.position);
+  });
+
+  if (count === 0) return null;
+
+  return (
+    <points ref={ref} frustumCulled={false}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+      </bufferGeometry>
+      <pointsMaterial
+        size={snow ? 0.22 : 0.09}
+        color={snow ? '#ffffff' : '#9fb4c4'}
+        transparent
+        opacity={snow ? 0.85 : 0.55}
+        sizeAttenuation
+        depthWrite={false}
+      />
+    </points>
+  );
+}
+
+/**
+ * Cloud decks.
+ *
+ * Billboard clouds (drei's `Clouds`), positioned at the weather engine's cloud
+ * base and scaled in opacity by coverage. `origin` converts the base from MSL
+ * to the scene's local ENU metres.
+ *
+ * LIMITATION, stated plainly: these are billboards. They are not volumetric,
+ * they cast no shadows, and their shapes carry no meteorological meaning. What
+ * IS data-driven is how many there are, how opaque they are, and how high.
+ */
+function CloudDecks({ layers, opacity, baseMslM, originAltM }) {
+  if (!layers || baseMslM == null) return null;
+  const y = baseMslM - originAltM;
+
+  const decks = [
+    { seed: 1, pos: [900, y, -1400], bounds: [2200, 120, 2200], volume: 420, segments: 26 },
+    { seed: 7, pos: [-2200, y + 140, 1800], bounds: [1800, 100, 1800], volume: 360, segments: 22 },
+    { seed: 13, pos: [3200, y + 70, 2600], bounds: [1600, 90, 1600], volume: 320, segments: 20 },
+  ].slice(0, layers);
+
+  return (
+    <Clouds material={THREE.MeshBasicMaterial} limit={260} range={9000}>
+      {decks.map((d) => (
+        <Cloud
+          key={d.seed}
+          seed={d.seed}
+          segments={d.segments}
+          bounds={d.bounds}
+          volume={d.volume}
+          color="#f2f6fa"
+          opacity={opacity}
+          position={d.pos}
+        />
+      ))}
+    </Clouds>
+  );
+}
+
+/**
+ * The whole weather-driven environment: sky, sun, fill light, cloud decks,
+ * fog and precipitation.
+ *
+ * @param {number} originAltM scene origin altitude (MSL metres), so cloud
+ *   bases given in MSL land at the right height in the local ENU frame.
+ */
+export function WeatherVisuals({ originAltM = 0 }) {
+  const { scene } = useThree();
+
+  const sunRef = useRef();
+  const fillRef = useRef();
+  const hemiRef = useRef();
+
+  /** Continuously-eased values. Never React state. */
+  const live = useRef({
+    fogColor: new THREE.Color(CLEAR_DAY.fogColor),
+    fogNear: CLEAR_DAY.fogNear,
+    fogFar: CLEAR_DAY.fogFar,
+    sunIntensity: CLEAR_DAY.sunIntensity,
+    fillIntensity: CLEAR_DAY.fillIntensity,
+    hemiIntensity: CLEAR_DAY.hemiIntensity,
+  });
+  /** Latest targets, refreshed from the weather engine at 1 Hz. */
+  const target = useRef({ ...CLEAR_DAY, fogColorObj: new THREE.Color(CLEAR_DAY.fogColor) });
+  const [discrete, setDiscrete] = useState(() => ({ ...CLEAR_DAY }));
+  const sigRef = useRef('');
+
+  // Poll the engine's snapshot. 1 Hz: the engine itself only produces a new
+  // snapshot that often, so anything faster is pure waste.
+  useEffect(() => {
+    const read = () => {
+      const t = visualTargets(weather.snapshot);
+      target.current = { ...t, fogColorObj: new THREE.Color(t.fogColor) };
+      const sig = discreteSignature(t);
+      if (sig !== sigRef.current) {
+        sigRef.current = sig;
+        setDiscrete(t);
+      }
+    };
+    read();
+    const id = setInterval(read, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Make sure a fog object exists to mutate. App.jsx declares one as a direct
+  // <Canvas> child; this is the safety net if that ever changes, and it keeps
+  // the "fog must belong to the scene" lesson from being relearned.
+  useEffect(() => {
+    if (!scene.fog) scene.fog = new THREE.Fog(CLEAR_DAY.fogColor, CLEAR_DAY.fogNear, CLEAR_DAY.fogFar);
+  }, [scene]);
+
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.25);
+    const l = live.current;
+    const t = target.current;
+
+    // Weather changes over tens of seconds, not instantly. Easing here is what
+    // stops a cell boundary or a new METAR snapping the whole scene.
+    l.fogNear = ease(l.fogNear, t.fogNear, dt, 4);
+    l.fogFar = ease(l.fogFar, t.fogFar, dt, 4);
+    l.fogColor.lerp(t.fogColorObj, 1 - Math.exp(-dt / 4));
+    l.sunIntensity = ease(l.sunIntensity, t.sunIntensity, dt, 3);
+    l.fillIntensity = ease(l.fillIntensity, t.fillIntensity, dt, 3);
+    l.hemiIntensity = ease(l.hemiIntensity, t.hemiIntensity, dt, 3);
+
+    if (scene.fog) {
+      scene.fog.color.copy(l.fogColor);
+      scene.fog.near = l.fogNear;
+      scene.fog.far = l.fogFar;
+    }
+    if (sunRef.current) sunRef.current.intensity = l.sunIntensity;
+    if (fillRef.current) fillRef.current.intensity = l.fillIntensity;
+    if (hemiRef.current) hemiRef.current.intensity = l.hemiIntensity;
+  });
+
+  return (
+    <>
+      <Sky
+        distance={450000}
+        sunPosition={SUN_POSITION}
+        turbidity={discrete.turbidity}
+        rayleigh={discrete.rayleigh}
+        mieCoefficient={discrete.mieCoefficient}
+        mieDirectionalG={discrete.mieDirectionalG}
+      />
+
+      <hemisphereLight ref={hemiRef} args={['#cfe2ff', '#8a8468', CLEAR_DAY.hemiIntensity]} />
+      <directionalLight
+        ref={fillRef}
+        position={[180, 120, 260]}
+        intensity={CLEAR_DAY.fillIntensity}
+        color="#cfe0f5"
+      />
+      <directionalLight
+        ref={sunRef}
+        position={SUN_POSITION}
+        intensity={CLEAR_DAY.sunIntensity}
+        color={discrete.sunColor ?? CLEAR_DAY.sunColor}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-120}
+        shadow-camera-right={120}
+        shadow-camera-top={120}
+        shadow-camera-bottom={-120}
+        shadow-camera-far={900}
+        shadow-bias={-0.0004}
+      />
+
+      <CloudDecks
+        layers={discrete.cloudLayers}
+        opacity={discrete.cloudOpacity}
+        baseMslM={discrete.cloudBaseMslM}
+        originAltM={originAltM}
+      />
+
+      <Precipitation rate={discrete.rainRate} snow={false} />
+      <Precipitation rate={discrete.snowRate} snow />
+    </>
+  );
+}

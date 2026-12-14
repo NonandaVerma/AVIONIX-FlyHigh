@@ -60,6 +60,7 @@ const res = await p.evaluate(async () => {
     FUEL_START: fuelAtStart,
     OILP: t[T.OIL_PRESSURE], EGT: t[T.EGT], CHT: t[T.CHT],
     BETA: t[T.BETA],
+    RHO: t[T.AIR_DENSITY],
   };
 });
 
@@ -69,8 +70,26 @@ console.log(`state: ${kt(res.IAS_ms).toFixed(1)} kt IAS, ${ft(res.ALT_MSL_m).toF
             `${ft(res.ALT_AGL_m).toFixed(0)} ft AGL, ${fpm(res.VS_ms).toFixed(0)} fpm, ` +
             `bank ${deg(res.BANK).toFixed(1)}°, hdg ${deg(res.HDG).toFixed(0)}°\n`);
 
-check('Airspeed uses INDICATED, not true', Math.abs(res.IAS_ms-res.TAS_ms)>0.05,
-      `IAS ${kt(res.IAS_ms).toFixed(1)} vs TAS ${kt(res.TAS_ms).toFixed(1)} kt`);
+/**
+ * IAS vs TAS.
+ *
+ * This used to assert simply that the two differ. That held only because the
+ * simulator always flew a STANDARD atmosphere, where density aloft is always
+ * below sea-level density. With the weather engine supplying real conditions,
+ * a high-pressure day near sea level can make IAS and TAS genuinely coincide —
+ * so the old assertion failed on correct behaviour.
+ *
+ * The relationship itself is what matters and is atmosphere-independent:
+ *     TAS = IAS / sqrt(rho / rho_sealevel)
+ * Checking that proves the two are separately and correctly sourced, whatever
+ * the weather is doing.
+ */
+const sigma = res.RHO / 1.225;
+const expectedTas = res.IAS_ms / Math.sqrt(sigma);
+check('Airspeed uses INDICATED, and TAS follows it by the density ratio',
+      Math.abs(expectedTas - res.TAS_ms) < 1.0,
+      `IAS ${kt(res.IAS_ms).toFixed(1)} kt, rho ${res.RHO.toFixed(4)} (sigma ${sigma.toFixed(3)}) ` +
+      `=> TAS ${kt(expectedTas).toFixed(1)} predicted vs ${kt(res.TAS_ms).toFixed(1)} actual`);
 check('Altimeter source is MSL and differs from AGL', Math.abs(res.ALT_MSL_m-res.ALT_AGL_m)>3,
       `MSL ${ft(res.ALT_MSL_m).toFixed(0)} vs AGL ${ft(res.ALT_AGL_m).toFixed(0)} ft`);
 check('Altimeter MSL is above field elevation (66 ft)', ft(res.ALT_MSL_m)>66);

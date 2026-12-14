@@ -1,6 +1,6 @@
 # Documentation Index
 
-**Last Reconciled:** 2026-12-11  
+**Last Reconciled:** 2026-12-14  
 This index catalogs **all 75 Markdown files** across the repository: 7 authoritative root documents, 39 project-authored docs under [`docs/`](docs/) and [`test-results/`](test-results/), and 29 upstream reference docs under [`research/`](research/).
 
 ---
@@ -12,10 +12,18 @@ This index catalogs **all 75 Markdown files** across the repository: 7 authorita
 | [`PROJECT_STATUS.md`](PROJECT_STATUS.md) | Primary source of truth: production aircraft, phase ledger, capabilities, gaps, next focus | **Authoritative** | All systems |
 | [`FEATURE_CAPABILITY_MATRIX.md`](FEATURE_CAPABILITY_MATRIX.md) | Exhaustive subsystem status (`IMPLEMENTED` / `PARTIAL` / `NOT IMPLEMENTED`, verification, files) | **Authoritative** | All systems |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Implemented codebase architecture, directory map, worker/telemetry/UI/HUD data flows | **Authoritative** | `src/`, `public/` |
-| [`TESTING_AND_VERIFICATION.md`](TESTING_AND_VERIFICATION.md) | Automated vs manual test inventory, latest `2026-12-11` runs, Phase E resolution, stale tests | **Authoritative** | `scripts/`, `test-results/` |
-| [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) | Prioritized defects (`D1`–`D5`), physics/systems debt (`P1`–`P5`), env/asset debt (`E1`–`E5`), closed history | **Authoritative** | All systems |
+| [`TESTING_AND_VERIFICATION.md`](TESTING_AND_VERIFICATION.md) | Automated vs manual test inventory, weather suites (`2026-12-14`, 144 checks), latest `2026-12-11` runs, Phase E resolution, stale tests | **Authoritative** | `scripts/`, `test-results/` |
+| [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) | Prioritized defects (`D1`–`D5`), physics/systems debt (`P1`–`P5`), env/asset debt (`E1`–`E5`), weather limitations (`W1`–`W10`), closed history | **Authoritative** | All systems |
 | [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md) | Dependency-ordered future roadmap and single recommended next phase | **Authoritative** | Planning / Phases |
 | [`DOCUMENTATION_INDEX.md`](DOCUMENTATION_INDEX.md) | Master catalog of all Markdown files in the repository | **Authoritative** | Documentation |
+
+### Weather Engine Documentation (`2026-12-14`)
+
+| Path | Purpose | Status | Notes |
+|---|---|---|---|
+| [`docs/audit/weather-engine-stage0-audit.md`](docs/audit/weather-engine-stage0-audit.md) | Pre-implementation audit: reusable components, JSBSim environmental-input constraints verified against the vendored C++ source, integration points, conflicts, and external service/licensing risk | **Authoritative** (historical record) | Written before any weather code existed; the JSBSim property tables and the wind sign-convention derivation remain the reference for that integration |
+| [`src/weather/`](src/weather/) | The engine itself. Each module carries a header explaining **why** it is shaped as it is — the wind convention, the interpolation order, the JSBSim fit limitation, and the data-quality vocabulary are documented at their point of use | **Authoritative** | Treat `windField.js` and `constants.js` headers as normative for conventions |
+| [`scripts/weather-test/`](scripts/weather-test/) | 144 automated checks: unit (`unit/*.test.mjs`), JSBSim integration, live provider, and UI/instructor | **Authoritative** | `npm run test:weather` / `:live` / `:ui` |
 
 ---
 

@@ -557,3 +557,48 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
 .instructor-banner.urgent .ib-top { color: #ffb4b4; }
 .ib-target { color: var(--dim); font-variant-numeric: tabular-nums; }
 .ib-main { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #fff; }
+
+/* ── Weather panel ───────────────────────────────────────────────────────
+   Reuses the existing .panel card; only the weather-specific bits are here.
+   The quality tags are the point of the panel, so they are the only element
+   that carries colour of its own. */
+.weather-panel .wx-head-right { display: flex; align-items: center; gap: 6px; }
+.wx-table { width: 100%; border-collapse: collapse; }
+.wx-table td { padding: 1px 0; font-size: 11px; }
+.wx-table td.val { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); }
+.wx-table td:last-child { width: 34px; text-align: right; padding-left: 6px; }
+
+.wx-q { font-size: 8px; letter-spacing: .04em; padding: 1px 3px; border-radius: 2px;
+        border: 1px solid transparent; color: var(--dim); }
+.wx-q-observed     { color: #7fe0a8; border-color: #1d5c38; background: #0f2a1b; }
+.wx-q-forecast     { color: #8fc8f0; border-color: #2d5a7e; background: #10283a; }
+.wx-q-interpolated { color: #a9b6c4; border-color: #3a4450; background: #1a2027; }
+.wx-q-simulated    { color: #d8c089; border-color: #5e4f24; background: #2b2412; }
+.wx-q-stale        { color: #f0b37f; border-color: #7e522d; background: #3a2810; }
+.wx-q-fallback     { color: #e08f8f; border-color: #6e2f2f; background: #2f1414; }
+
+.wx-cat { font-size: 9px; letter-spacing: .05em; padding: 1px 4px; border-radius: 2px;
+          border: 1px solid #3a4450; color: var(--dim); }
+.wx-cat-vfr  { color: #7fe0a8; border-color: #1d5c38; background: #0f2a1b; }
+.wx-cat-mvfr { color: #8fc8f0; border-color: #2d5a7e; background: #10283a; }
+.wx-cat-ifr  { color: #f0b37f; border-color: #7e522d; background: #3a2810; }
+.wx-cat-lifr { color: #fff;    border-color: var(--bad); background: #5c1d1d; }
+.wx-cat-none { color: #e08f8f; border-color: #6e2f2f; background: #2f1414; }
+
+.wx-source, .wx-pos { margin-top: 5px; line-height: 1.35; }
+.wx-legend { margin-top: 4px; opacity: .55; font-size: 9px; line-height: 1.3; }
+
+/* ── Weather advisories inside the Instructor panel ──────────────────── */
+.inst-wx { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 6px; }
+.inst-wx-head { font-size: 9px; letter-spacing: .05em; color: var(--dim); margin-bottom: 4px; }
+.inst-wx-item { display: flex; gap: 6px; align-items: baseline; margin-bottom: 4px; }
+.inst-wx-item .wx-sev { font-size: 8px; padding: 1px 3px; border-radius: 2px; flex: none; }
+.wx-sev-warning { color: #fff; background: #5c1d1d; border: 1px solid var(--bad); }
+.wx-sev-caution { color: #f0b37f; background: #3a2810; border: 1px solid #7e522d; }
+.wx-sev-info    { color: #8fc8f0; background: #10283a; border: 1px solid #2d5a7e; }
+.inst-wx-text { font-size: 11px; color: var(--fg); }
+.inst-wx-detail { font-size: 10px; color: var(--dim); line-height: 1.35; }
+/* The derivation tag is never decorative: it is how the pilot tells an issued
+   SIGMET from something this simulator inferred. */
+.inst-wx-deriv { font-size: 8px; color: var(--dim); opacity: .8; }
+.inst-wx-nodata { font-size: 10px; color: #e08f8f; line-height: 1.35; }

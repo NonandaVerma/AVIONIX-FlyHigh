@@ -1,6 +1,6 @@
 # Flight Simulator — Project Status (Source of Truth)
 
-**Last Reconciled:** 2026-12-11  
+**Last Reconciled:** 2026-12-14  
 **Project Type:** Browser-based 3D aviation familiarisation and procedural training emulator *(not a certified flight training device or substitute for a real POH/instructor)*  
 **Primary Authoritative Docs:** [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) · [`FEATURE_CAPABILITY_MATRIX.md`](./FEATURE_CAPABILITY_MATRIX.md) · [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`TESTING_AND_VERIFICATION.md`](./TESTING_AND_VERIFICATION.md) · [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](./KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) · [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md) · [`DOCUMENTATION_INDEX.md`](./DOCUMENTATION_INDEX.md)
 
@@ -25,6 +25,7 @@
 - **UI & State:** React 19 (`react`, `react-dom`), JavaScript (ES modules — no TypeScript), Vite 8, Zustand 5 (discrete events & UI toggles only; zero continuous telemetry in React state)
 - **3D & Animation:** Three.js (`three` 0.187), React Three Fiber 9 (`@react-three/fiber`), Drei 10 (`@react-three/drei`), GSAP 3, `3d-tiles-renderer` 0.5.4
 - **Physics & Audio:** `@0x62/jsbsim-wasm` (`fdm.worker.js` Web Worker), Web Audio API procedural synthesis (`audioManager.js`, zero external sound assets)
+- **Weather Data:** Open-Meteo (NOAA GFS / HRRR / DWD ICON output served as point JSON - keyless, CORS-enabled, **free tier non-commercial**) and the NOAA Aviation Weather Center (METAR / TAF / SIGMET - US Government public domain, keyless, reached through a Vite dev proxy because the service sends no CORS header). **No new npm dependency was added for weather.**
 - **Automated Verification:** Playwright (`playwright-core` 1.65) + Chromium
 
 ---
@@ -54,17 +55,19 @@ Status legend: `IMPLEMENTED` · `AUTOMATED VERIFIED` · `MANUALLY VERIFIED` · `
 
 ## 4. What the Simulator Can Confidently Do Today
 
-1. **Fly Complete VFR Sessions Manually in Zero-Wind ISA Conditions:** Cold-and-dark startup (including pure-keyboard `M` master → `N` fuel → `Shift+↑` mixture → `↑` throttle → `O` magnetos → `I` starter → `V` avionics → `P` parking brake), taxiing with nosewheel steering (`Q/E`), braking (`B`), takeoff, flaps (`0°/10°/20°/30°` with motor lag), pitch trim (`R/F`), climb, turns, approach, landing, rollout, and shutdown.
+1. **Fly Complete VFR Sessions Manually in Real, Live Weather:** Cold-and-dark startup (including pure-keyboard `M` master → `N` fuel → `Shift+↑` mixture → `↑` throttle → `O` magnetos → `I` starter → `V` avionics → `P` parking brake), taxiing with nosewheel steering (`Q/E`), braking (`B`), takeoff, flaps (`0°/10°/20°/30°` with motor lag), pitch trim (`R/F`), climb, turns, approach, landing, rollout, and shutdown.
 2. **Enforce Honest System Interlocks:** Turning Master OFF cuts starter cranking and blanks powered avionics/annunciators; closing the fuel valve (`N` → `OFF`) starves the engine to 0 RPM; low battery voltage (< 18 V) inhibits starter cranking.
 3. **Operate Live Glass & Standby Instrumentation:** G1000-style PFD (attitude, IAS, baro-adjusted altitude, VSI, heading strip + bug, turn rate, slip ball, passive FD bars, GPS CDI, COM1/NAV1/XPDR readout), MFD (RPM, MAP, oil pressure, EGT, CHT, fuel L/R, volts/amps/battery %, flaps, track-up moving map), and 3 standby/6-pack dials.
 4. **Provide Real-Time Procedural Audio & Annunciators:** RPM-tracking engine synthesis, IAS-scaled wind, stall horn, flap motor hum, and system-transition switch clicks (`MANUALLY VERIFIED` audible), paired with hysteresis-latched HUD warning/caution banners.
 5. **Evaluate State-Verified Checklists & Real-Time Instructor Cues:** 9 procedures / 53 checklist items where automatically verified items cannot be bypassed manually, plus an interactive read-only Flight Instructor that guides pilots through the KHAF circuit via instant HUD banners (`MANUALLY VERIFIED` by developer) and optional arrival chimes.
 
+6. **Fly in Real, Position-Aware Weather:** A global weather engine evaluates conditions at the aircraft's live latitude, longitude, altitude and simulation time and feeds them to JSBSim as environmental properties - real wind (including crosswind and shear), outside air temperature, QNH and milspec turbulence. The 3D environment (fog, sky, cloud decks, precipitation, lighting), the left-rail weather card and the Instructor Panel are all driven by the same data. **Every displayed value is tagged with how it was derived** (observed / forecast / interpolated / simulated / fallback), and a loss of data renders as an explicit `NO DATA` fallback rather than as plausible-looking weather.
+
 ---
 
 ## 5. Biggest Remaining Gaps & Current Focus
 
-1. **Zero Weather / Wind / Turbulence / Non-Standard Atmosphere:** JSBSim runs in calm 1976 ISA; no crosswind landings, gusts, QNH/OAT physics, or animated windsock.
+1. **Weather Is Verified at One Airport Only (`KHAF`):** The engine is architecturally global and accepts arbitrary coordinates, but **global coverage has NOT been verified** - only KHAF has been flown, so no claim of worldwide accuracy is made. Historical weather is not implemented (and is explicitly refused rather than faked); TAF and SIGMET are fetched and parsed but were never exercised against live advisory data; non-standard lapse rates cannot be reproduced through JSBSim's atmosphere; vertical wind is always zero; and no cockpit altimeter can yet be set to the live QNH.
 2. **Known Defects & Calibration Mismatches:**
    - `BracketLeft` (`[`) / `BracketRight` (`]`) keybinding collision between MFD zoom (`keyBindings.js`) and pilot glance (`CameraRig.jsx`).
    - Standby & 2D altimeters ignore `avionicsState.baroInHg`; 2D/standby ASI & fuel gauge retain C172P limits (`sixPack.js`).
@@ -75,4 +78,4 @@ Status legend: `IMPLEMENTED` · `AUTOMATED VERIFIED` · `MANUALLY VERIFIED` · `
 4. **Single-Airport Scope (`KHAF`):** Local ENU projection without origin rebasing, US-only NAIP imagery fallback missing outside CONUS, flat FDM runway elevation (`66 ft`), unused `TileFlatteningPlugin`, and hardcoded `KHAF` startup/map rendering.
 
 **Recommended Next Phase (see [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md)):**  
-**Phase I-Next: Stabilization & Atmospheric Weather/Wind Physics** — close the concrete `sixPack.js` / `Bracket` collision / control-path / attribution defects and connect real wind, gusts, turbulence, QNH, and OAT to JSBSim (`fdm.worker.js`).
+**Phase I-Next (remainder): Correctness Stabilization.** The atmospheric weather half of this phase was delivered and verified on `2026-12-14`. What remains is the concrete defect list: `sixPack.js` baro/limits, the `Bracket` keybinding collision, the `ControlStrip.jsx` / `KrControls.jsx` control-path bypass, and the asset attribution cleanup. A **Kollsman altimeter subscale** is now the highest-value weather follow-on - JSBSim already receives the live QNH, but no cockpit instrument can be set to it.

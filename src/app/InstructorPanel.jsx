@@ -10,6 +10,9 @@ import { useEffect, useRef, useState } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { createInstructorEngine } from '../instructor/instructorEngine.js';
 import { clearPatternFromMfd, loadPatternOnMfd } from '../instructor/patternRoute.js';
+import { createWeatherAdvisor } from '../weather/weatherAdvisor.js';
+import { weather } from '../weather/weatherRuntime.js';
+import { T } from '../simulation/telemetry.js';
 
 export function InstructorBanner({ guidance }) {
   if (!guidance) return null;
@@ -35,10 +38,13 @@ export function InstructorPanel({ onGuidanceChange }) {
   const [guidance, setGuidance] = useState(null);
 
   const engineRef = useRef(null);
+  const advisorRef = useRef(null);
+  const [wx, setWx] = useState({ advisories: [], status: null });
   const chimeOnRef = useRef(chimeOn);
   chimeOnRef.current = chimeOn;
 
   if (!engineRef.current) engineRef.current = createInstructorEngine();
+  if (!advisorRef.current) advisorRef.current = createWeatherAdvisor();
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -67,6 +73,7 @@ export function InstructorPanel({ onGuidanceChange }) {
     if (mfdRoute) loadPatternOnMfd(engine.route);
 
     let lastKey = '';
+    let lastWxKey = '';
     const tick = () => {
       if (!simulation.ready) return;
       const next = engine.evaluate(simulation.current, simulation.controls);
@@ -79,6 +86,31 @@ export function InstructorPanel({ onGuidanceChange }) {
         lastKey = sig;
         setGuidance(next);
         onGuidanceChange?.(next);
+      }
+
+      /*
+        Weather advisories, evaluated on the same tick but kept in their OWN
+        slot. They never replace a flight cue: the instructor's stage guidance
+        ("rotate", "flaps 10") is time-critical and a crosswind note must not
+        be able to displace it. The advisor applies its own hysteresis and
+        repeat-suppression, so this runs at 150 ms without the panel flashing.
+      */
+      const t = simulation.current;
+      const report = advisorRef.current.evaluate(weather.snapshot, {
+        onGround: t[T.ON_GROUND] > 0.5,
+        altAglFt: t[T.ALT_AGL] * 3.280839895,
+      });
+      /*
+        Render what is CURRENTLY true. The advisor already deduplicates by
+        family and applies hysteresis, so this just mirrors its output —
+        no merging forward, which is what previously allowed a superseded
+        crosswind advisory to sit beside its replacement.
+      */
+      const sigWx = report.advisories.map((a) => `${a.id}:${a.severity}`).join(',')
+        + `|${report.status?.label ?? ''}`;
+      if (sigWx !== lastWxKey) {
+        lastWxKey = sigWx;
+        setWx({ advisories: report.advisories.slice(0, 4), status: report.status });
       }
     };
 
@@ -150,6 +182,36 @@ export function InstructorPanel({ onGuidanceChange }) {
           )}
         </div>
       )}
+
+      {/*
+        Weather guidance. A separate block from the flight cue above, with
+        every item tagged by how it was derived — ISSUED (a real SIGMET/AIRMET
+        from a meteorologist), MODELLED (inferred by a documented rule here),
+        or DERIVED (arithmetic on known values, e.g. a crosswind component).
+        Collapsing those three into one voice would be the easiest way for this
+        panel to mislead.
+      */}
+      <div className="inst-wx">
+        <div className="inst-wx-head">WEATHER</div>
+        {wx.status && !wx.status.ok && (
+          <div className="inst-wx-nodata">{wx.status.label}{wx.status.detail ? ` — ${wx.status.detail}` : ''}</div>
+        )}
+        {wx.advisories.length === 0 && wx.status?.ok && (
+          <div className="tiny dim">
+            No advisories from the available data. This is not a statement that no hazards exist.
+          </div>
+        )}
+        {wx.advisories.map((a) => (
+          <div key={a.id} className="inst-wx-item">
+            <span className={`wx-sev wx-sev-${a.severity}`}>{a.severity.toUpperCase()}</span>
+            <span>
+              <span className="inst-wx-text">{a.label}</span>
+              {a.detail && <div className="inst-wx-detail">{a.detail}</div>}
+              <div className="inst-wx-deriv">{a.derivation}</div>
+            </span>
+          </div>
+        ))}
+      </div>
 
       <div className="inst-actions">
         <button

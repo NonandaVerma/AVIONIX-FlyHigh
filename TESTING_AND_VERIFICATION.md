@@ -1,7 +1,36 @@
 # Testing & Verification Ledger
 
-**Last Reconciled:** 2026-12-11  
+**Last Reconciled:** 2026-12-14  
 **Policy:** Automated tests and developer manual confirmations are tracked strictly separately. Never cite an outdated test run as current if newer code edits occurred, and never present manual confirmation as an automated regression pass.
+
+---
+
+## 0. Weather & Atmospheric Engine Suites (Verified `2026-12-14`)
+
+**144 automated checks, 0 failures.** Three suites, split by what they need:
+
+| Script | Checks | Network | What It Actually Proves | Limitations |
+|---|---|---|---|---|
+| [`scripts/weather-test/unit/*.test.mjs`](scripts/weather-test/unit/) | **93 PASSED** | No | Wind convention & u/v interpolation across the 360/0 seam; ISA against published 1976 table values; density/pressure altitude; antimeridian & pole handling; bilinear weights summing to 1 and reproducing node values exactly; temporal/vertical/horizontal interpolation against hand-computed arithmetic; cache TTL/dedupe/backoff/LRU/expiry; **malformed, null-filled and truncated provider responses**; METAR string forms (`10+`, `1 1/2`), AGL->MSL cloud bases, ceiling rules; advisory hysteresis sequences; fog/overcast/precipitation visual mapping | Pure logic only — proves nothing about the browser, the network or JSBSim |
+| [`scripts/weather-test/jsbsim-environment.test.mjs`](scripts/weather-test/jsbsim-environment.test.mjs) | **9 PASSED** | No | Runs the **real JSBSim WASM with the production `c172s`**. Every `atmosphere/*` property is accepted and reads back (not silently ignored); 270/20 yields the predicted NED components; a 20 kt headwind adds ~20 kt **airspeed** while groundspeed is untouched at that instant; crosswind drifts ground track **without yawing**; **50 identical writes do not compound** (no feedback loop); **an environment write never moves the aircraft** (lat/lon/alt/u/v/w bit-identical); temperature bias produces the requested OAT; a 24 hPa lower QNH raises pressure altitude ~660 ft; milspec severity 4 perturbs the wind, severity 0 is perfectly steady | Headless Node — no rendering, no UI, no provider |
+| [`scripts/weather-test/verify-weather-live.mjs`](scripts/weather-test/verify-weather-live.mjs) | **27 PASSED** | **Yes** | End-to-end against the real providers: snapshot produced from live data (not fallback), evaluated at the aircraft's own coordinates, 4-corner interpolation, plausible temperature/QNH/density altitude, **a real KHAF METAR matched and applied** (`0.1 km`, `15 min` old), only 2 HTTP fetches (not per-frame), **the steady wind in JSBSim equals what was sent to `1e-6` fps**, and a **forced low-IFR override** drives fog `26 km -> 6 km`, sun `2.9 -> 0.64`, greyed fog colour and spawned rain particles | A provider outage is reported as SKIP, not failure — this tests our integration, not NOAA's uptime |
+| [`scripts/weather-test/verify-weather-ui.mjs`](scripts/weather-test/verify-weather-ui.mjs) | **15 PASSED** | **Yes** | Weather card renders in the existing left rail; **every row carries a derivation tag**; source and age are stated; a fallback renders as `NO DATA` + "not a forecast"; a 25 kt crosswind raises a `WARNING` tagged `DERIVED`; **exactly one crosswind advisory** (regression for the duplicate-guidance defect); hysteresis holds the advisory at 13 kt; **instructor flight guidance is not displaced** | Does not OCR the canvas; advisory thresholds are exercised via forced snapshots, not a flown approach |
+
+| [`scripts/weather-test/verify-global-coverage.mjs`](scripts/weather-test/verify-global-coverage.mjs) | **22 PASSED** | **Yes** | **Global provider sanity check.** Drives the real grid + interpolator at 8 deliberately distant coordinates — KHAF, Calgary, London, Delhi, Queenstown (southern hemisphere), 82S (extreme latitude), mid-Pacific (no land, no station) and 179.9E (antimeridian). Proves all 8 return real provider data with **no silent ISA fallback**; all 28 pairs are meteorologically distinguishable (max spread `36.1 C`, `56 kt`, `22.8 hPa`); the tropics are warmer than the polar site; every dataset is 54 hourly UTC steps bracketing the valid time with no clamping; labels are `FORECAST`/`INTERPOLATED` and **never `OBSERVED`**; wind varies with altitude at all 8; the forecast advances over 12 h at all 8; the antimeridian resolves across the seam (`179.5` and `-180`); and 32 evaluations cost **8 HTTP batches and 132 cache hits** | **Coverage is verified at these 8 coordinates only.** This is NOT Stage 6 (route-based verification across a flown track), which remains deferred |
+
+**Commands:** `npm run test:weather` (offline: 102 checks) · `npm run test:weather:live` · `npm run test:weather:ui` · `npm run test:weather:global`
+
+### Defects found and fixed during this work
+
+| # | Defect | How it was found |
+|---|---|---|
+| **W1** | **Duplicate instructor guidance** — a superseded "Crosswind 18 kt" was displayed beside the current "Crosswind 25 kt" because the panel merged new advisories on top of old ones. Violates "avoid duplicate guidance". | **Reading test output — no assertion caught it.** A regression assertion now exists. |
+| **W2** | **Geopotential/geometric mixing in `isaPressure()`** — the tropopause reference pressure recursed with `11000` as a *geometric* altitude when it is defined at 11 km *geopotential*, skewing all stratospheric pressure by `0.3%`. Harmless for a C172 but exactly the error the module exists to prevent. | Unit test against published 1976 table values |
+| **W3** | **`lastShownAtMs` defaulted to `0`** in advisory repeat-suppression, so a never-shown advisory compared `now - 0 >= 120000` and was treated as already-alerted. `Date.now()` masks this completely. | Unit test with an injected fake clock |
+| **W5** | **Cache statistics did not count grid traffic** — `GlobalWeatherGrid` reaches the cache through `isFresh()`/`set()` rather than `cache.get()`, so its HTTP batches and hits were invisible to `cache.stats`. The live suite's "requests are cached, not per-frame" assertion was therefore **passing on an empty number**. The grid now records its own batches, nodes and hits, and both suites assert on real figures. | The global-coverage script reported `0 HTTP batches` for data that had demonstrably been fetched |
+| **W4** | **`verify-instruments.mjs` asserted `IAS != TAS`** — true only because the simulator always flew a standard atmosphere. With real weather (`1026 hPa`, near sea level) they legitimately coincide. **A genuine behaviour change caused by the weather engine**, not a bug papered over. Replaced with the atmosphere-independent `TAS = IAS / sqrt(sigma)`, which is a stronger check. | Running the existing suite after integration |
+
+*Test-authoring errors corrected along the way (recorded so they are not repeated): asserting that a headwind reduces **groundspeed** (JSBSim propagates inertial velocity, so wind changes **airspeed** instantly); reading telemetry before the worker's next 120 Hz batch; comparing `total-wind` (which includes turbulence) against the steady wind sent; a forced-snapshot override being overwritten by the engine's own 1 Hz tick.*
 
 ---
 
@@ -81,5 +110,6 @@ The following runtime behaviors were manually exercised and confirmed by the dev
    - `node scripts/verify-phase-e.mjs` (38 radio/geodesic nav checks)
    - `node scripts/verify-phase-g.mjs` (31 audio-node/warning checks)
    - `node scripts/verify-phase-h-checklists.mjs` (14 checklist-integrity checks)
-3. **Production Build Check:** `node node_modules/vite/bin/vite.js build`
-4. **Full Cockpit Flight:** Preserve existing recording [`test-results/cockpit-flight/full-c172s-cockpit-flight.webm`](test-results/cockpit-flight/full-c172s-cockpit-flight.webm) as archival baseline; do not re-run routinely unless autopilot/flight-model physics change.
+3. **Weather Engine:** `npm run test:weather` (offline, 102 checks — run after ANY change to `src/weather/`, `telemetry.js` or `fdm.worker.js`), then `npm run test:weather:live` and `npm run test:weather:ui` when a network is available.
+4. **Production Build Check:** `node node_modules/vite/bin/vite.js build`
+5. **Full Cockpit Flight:** Preserve existing recording [`test-results/cockpit-flight/full-c172s-cockpit-flight.webm`](test-results/cockpit-flight/full-c172s-cockpit-flight.webm) as archival baseline; do not re-run routinely unless autopilot/flight-model physics change.

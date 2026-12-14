@@ -8,7 +8,7 @@
  *
  * See docs/architecture/simulation-data-flow.md
  */
-import { T, INTERPOLATED, CONTROL_DEFAULTS } from '../telemetry.js';
+import { T, INTERPOLATED, CONTROL_DEFAULTS, ENVIRONMENT_DEFAULTS } from '../telemetry.js';
 import { wrap2Pi } from '../../utils/units.js';
 
 /** Shortest-path angular interpolation — stops heading jumping at the 0/360 seam. */
@@ -38,6 +38,12 @@ export class SimulationClient {
     this.telemetryRate = 0;
 
     this.controls = { ...CONTROL_DEFAULTS };
+    /**
+     * Last environment sent to the FDM. Mirrors `controls`: a plain record of
+     * what was dispatched, never a source of truth about the atmosphere — for
+     * that, read what JSBSim reports back in T.WIND_*, T.OAT and T.AMBIENT_PRESSURE.
+     */
+    this.environment = { ...ENVIRONMENT_DEFAULTS };
     this._dirty = false;
     this._listeners = new Set();
     this._lastMessageAt = 0;
@@ -147,6 +153,27 @@ export class SimulationClient {
       }
     }
     if (changed) this._dirty = true;
+  }
+
+  /**
+   * Push environmental conditions to the FDM worker.
+   *
+   * Called by the weather engine at most twice a second (see
+   * ENVIRONMENT_PUSH_MS), never from a render frame. Sent immediately rather
+   * than queued to the frame flush, because unlike a control input an
+   * environment update is already rate-limited at its source and has no
+   * per-frame component.
+   */
+  setEnvironment(partial) {
+    let changed = false;
+    for (const k in partial) {
+      if (this.environment[k] !== partial[k]) {
+        this.environment[k] = partial[k];
+        changed = true;
+      }
+    }
+    if (!changed || !this.worker) return;
+    this.worker.postMessage({ type: 'environment', payload: this.environment });
   }
 
   flushControls() {

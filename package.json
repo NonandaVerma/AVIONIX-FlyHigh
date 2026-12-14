@@ -11,7 +11,11 @@
     "test:browser": "node experiments/jsbsim-poc/run-browser-test.mjs",
     "test:controls": "node scripts/flight-test/control-tests.mjs",
     "test:flight": "node scripts/flight-test/run-autonomous-flight.mjs",
-    "test:flight:full": "node scripts/flight-test/run-autonomous-flight.mjs --mode=full"
+    "test:flight:full": "node scripts/flight-test/run-autonomous-flight.mjs --mode=full",
+    "test:weather": "node --test \"scripts/weather-test/unit/*.test.mjs\" scripts/weather-test/jsbsim-environment.test.mjs",
+    "test:weather:live": "node scripts/weather-test/verify-weather-live.mjs",
+    "test:weather:ui": "node scripts/weather-test/verify-weather-ui.mjs",
+    "test:weather:global": "node scripts/weather-test/verify-global-coverage.mjs"
   },
   "dependencies": {
     "@0x62/jsbsim-wasm": "^1.2.4-beta.4",

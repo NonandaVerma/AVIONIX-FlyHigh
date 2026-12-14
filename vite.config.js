@@ -10,6 +10,31 @@ export default defineConfig({
     // watched — OpenSkyFlight imports vendored packages we deliberately do not
     // install, which otherwise breaks the dependency scan.
     watch: { ignored: ['**/research/**', '**/experiments/**'] },
+
+    /**
+     * ── WEATHER PROXY ──
+     *
+     * aviationweather.gov returns no `Access-Control-Allow-Origin` header, so
+     * a browser cannot fetch METAR/TAF/SIGMET from it directly. This proxy
+     * makes those endpoints same-origin. It is NOT an optional convenience:
+     * without it the AviationWeatherProvider has no transport at all.
+     *
+     * KNOWN LIMITATION: this exists in `vite dev` and `vite preview` only. A
+     * static production deploy must provide the same path itself, or the
+     * weather engine runs on the global model alone — which it detects and
+     * reports rather than failing.
+     *
+     * Open-Meteo is deliberately NOT proxied: it serves permissive CORS
+     * headers, so proxying it would add a hop and a failure mode for nothing.
+     */
+    proxy: {
+      '/api/awc': {
+        target: 'https://aviationweather.gov',
+        changeOrigin: true,
+        secure: true,
+        rewrite: (path) => path.replace(/^\/api\/awc/, '/api/data'),
+      },
+    },
   },
   worker: { format: 'es' },
   optimizeDeps: {

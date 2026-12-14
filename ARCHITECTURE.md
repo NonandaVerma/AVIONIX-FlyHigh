@@ -1,6 +1,6 @@
 # Current Architecture Reference
 
-**Last Reconciled:** 2026-12-11  
+**Last Reconciled:** 2026-12-14  
 **Status:** Authoritative documentation of the implemented codebase in [`src/`](src/) and [`public/`](public/). *(Supersedes early Phase 0 `Status: proposed` architecture docs in `docs/architecture/`.)*
 
 ---
@@ -28,6 +28,24 @@ public/
 └─ geoid/egm96-15.pgm                              # Offline NGA EGM96 geoid undulation grid
 
 src/
+├─ weather/                            # Weather & atmospheric environment engine (2026-12-14)
+│  ├─ constants.js                     # ISA constants, unit conversions, QUALITY vocabulary, tuning policy
+│  ├─ atmosphere.js                    # ISA, density/pressure altitude, humidity, JSBSim bias fit
+│  ├─ windField.js                     # THE wind convention boundary: from-direction <-> u/v vector, NED
+│  ├─ weatherCache.js                  # TTL, in-flight dedupe, stale-serve, failure backoff, LRU
+│  ├─ weatherTimeManager.js            # SIM time -> valid UTC instant; live/forecast; historical REFUSED
+│  ├─ globalWeatherGrid.js             # 0.5 deg lattice, bilinear weights, antimeridian, pole clamp
+│  ├─ weatherInterpolator.js           # time -> vertical -> horizontal; ISA fallback
+│  ├─ weatherHazards.js                # ISSUED / MODELLED / DERIVED hazard rules, flight categories
+│  ├─ weatherEngine.js                 # 1 Hz orchestrator; builds the JSBSim environment + UI snapshot
+│  ├─ weatherRuntime.js                # Single app instance; binds telemetry in, environment out
+│  ├─ weatherAdvisor.js                # Instructor advisories: hysteresis, family dedupe, repeat gate
+│  ├─ weatherVisualModel.js            # PURE weather -> visual targets (testable, no Three.js)
+│  ├─ WeatherVisuals.jsx               # Sky, lights, fog, cloud decks, precipitation (R3F)
+│  ├─ WeatherPanel.jsx                 # Left-rail weather card with per-row data-quality tags
+│  └─ providers/
+│     ├─ openMeteoProvider.js          # Global model (NOAA GFS/HRRR, DWD ICON) as point JSON
+│     └─ aviationWeatherProvider.js    # NOAA METAR / TAF / SIGMET via the /api/awc dev proxy
 ├─ simulation/
 │  ├─ workers/fdm.worker.js               # 120 Hz JSBSim WASM loop, systems gating, edge events
 │  ├─ systems/electricalFuel.js           # 24V batt, 28V alt (>1000 RPM), starter/avionics/fuel-valve gating
@@ -106,8 +124,9 @@ src/
 2. **Worker tick (`fdm.worker.js` at 120 Hz):**
    - `electricalFuel.js` computes `busVolts`, `busAmps`, `batteryCharge`, `avionicsPowered`, `starterAllowed` (`master && busVolts > 18`), and gates `mixture` (`0` when `fuelSelector === 0`).
    - `applyControls()` sends gated commands into JSBSim WASM (`fcs/*`, `propulsion/magneto_cmd`, `propulsion/starter_cmd`).
+   - `applyEnvironment()` writes the latest weather into JSBSim's `atmosphere/*` properties. Applied **on message receipt, not per step** — JSBSim rebuilds its whole pressure column whenever `delta-T` or `P-sl-psf` is written.
    - `sdk.run()` steps 6-DOF aerodynamics & `engIO360C` piston propulsion.
-   - `snapshot()` fills `Float64Array(46)` in SI (`T.*`), derives `ON_GROUND`, `ENGINE_RUNNING` (`set-running`), `STALL_WARN` (`alpha > 0.227 rad && !onGround`), emits edge changes (`emitEdges`), and transfers buffer to main thread.
+   - `snapshot()` fills `Float64Array(55)` in SI (`T.*`), derives `ON_GROUND`, `ENGINE_RUNNING` (`set-running`), `STALL_WARN` (`alpha > 0.227 rad && !onGround`), reads back JSBSim's own atmosphere (`T.WIND_*`, `T.OAT`, `T.AMBIENT_PRESSURE`, `T.AIR_DENSITY`, `T.DENSITY_ALTITUDE`, `T.PRESSURE_ALTITUDE`, `T.SEA_LEVEL_PRESSURE`), emits edge changes (`emitEdges`), and transfers buffer to main thread.
 3. **Render frame (`App.jsx` `SimulationDriver` priority `-100`):**
    - `simulation.update()` interpolates `current` between `previous` and `latest` (shortest-angle interpolation on `LAT`, `LON`, `HEADING`, `PITCH`, `BANK`).
    - `simulation.flushControls()` posts dirty control patches to worker.
@@ -118,6 +137,25 @@ src/
 - **Audio & Annunciators (`useAircraftAudio.js` @ `20 Hz`):** Evaluates `createWarningSystem().update(t)` with hysteresis (`set`/`clear`) and drives `audioManager.update({ rpm, iasKt, stallActive, flapMoving })` + transition `click()` sounds. Publishes `window.__activeWarnings` for `AnnunciatorPanel.jsx` (200 ms poll) and `BEFORE_TAKEOFF/ANNUNCIATORS_CLEAR`.
 - **Checklists (`ChecklistPanel.jsx` @ `350 ms`):** Evaluates `checklistEngine.evaluate(activeId, makeContext(simulation.current, simulation.controls))` — automatic `verify(ctx)` results strictly outrank manual acknowledgements.
 - **Instructor (`InstructorPanel.jsx` @ `150 ms`):** Calls read-only `instructorEngine.evaluate(simulation.current, simulation.controls)` to display `<InstructorBanner>` at top-center, update the `.right-rail` card, load the 5-waypoint KHAF pattern onto `navigationState` for MFD visualization, and optionally trigger `audio.chime()` on milestone arrivals (no speech synthesis).
+
+### 3.3 Weather & Atmospheric Environment (added `2026-12-14`)
+
+**Direction of flow is one-way and deliberate: weather is an INPUT to the flight model, never a substitute for it.** The engine reads position from JSBSim's own telemetry and writes back only `atmosphere/*` properties. It never touches position, velocity, attitude, lift or drag.
+
+1. **`weatherRuntime.js`** holds the single `WeatherEngine` instance, started from `App.jsx`. `readState()` pulls `LAT`, `LON`, `ALT_MSL`, `ALT_AGL`, `SIM_TIME`, heading and groundspeed from `simulation.current`.
+2. **`WeatherEngine.tick()` at 1 Hz** (`ENGINE_TICK_MS`) — **never from a render frame**:
+   - `GlobalWeatherGrid.ensure()` loads the four surrounding `0.5 deg` lattice nodes, plus an along-track prefetch cell when groundspeed exceeds 10 kt. Open-Meteo accepts comma-separated coordinates, so **four corners cost one HTTP request**; staying inside a cell costs **zero**.
+   - `WeatherCache` enforces TTL, in-flight dedupe, stale-serve on failure, exponential backoff and an LRU bound.
+   - `weatherInterpolator.evaluate()` resolves **temporal first (per corner), then vertical (per corner), then horizontal**. That order matters: blending horizontally first would average profiles whose pressure levels sit at different altitudes, smearing the vertical structure before it is used.
+   - A nearby METAR (within `50 km` and `2 h`) is blended into the surface layer with a weight that falls to zero at that distance and at `600 m` AGL. The **QNH is taken outright**, because an altimeter setting is sea-level-reduced and valid over a wide area by construction.
+   - `weatherHazards.assessHazards()` classifies every hazard as `ISSUED`, `MODELLED` or `DERIVED`.
+3. **Output A — JSBSim** (`simulation.setEnvironment()` -> worker `environment` message, rate-limited to 2 Hz): wind N/E/D in ft/s local NED, `delta-T` in Rankine, `P-sl-psf`, `RH`, and milspec turbulence type/severity/reference wind. Wind, temperature and pressure are **slew-limited** (`WIND_SLEW_MS2` etc.) so a grid-cell crossing is a meteorological transition rather than a step JSBSim would read as a gust.
+4. **Output B — Visuals** (`WeatherVisuals.jsx`): continuous values (fog colour/distances, light intensities) are eased **in place inside `useFrame` with no React involvement**; discrete values (cloud deck count, sky shader parameters) use React state gated on a **quantised signature**, so a flight costs a handful of re-renders rather than thousands.
+5. **Output C/D — Panel & Instructor:** `WeatherPanel.jsx` uses the established rAF-and-refs pattern. `weatherAdvisor.js` runs on the Instructor Panel's existing 150 ms tick but writes to its **own slot** — weather advice can never displace a time-critical flight cue such as "rotate".
+
+**Wind convention, stated once and enforced in one file.** `windField.js` is the only place a compass direction becomes a vector. JSBSim's `atmosphere/wind-*-fps` hold the **velocity of the air mass** (the direction air moves TOWARDS), verified against `FGAuxiliary.cpp:158` (`vAeroUVW = vUVW - Tl2b * TotalWindNED`). A wind *from* 270 degrees therefore has a **positive east** component. All interpolation is done on u/v components; compass directions are produced only at the display boundary, because averaging 350 and 010 as numbers yields 180 — the exact opposite direction.
+
+**Data-quality vocabulary, enforced end to end.** Every value carries `OBSERVED` > `FORECAST` > `INTERPOLATED` > `STALE` > `SIMULATED` > `FALLBACK`; a blend takes the **weakest** label. This is what makes it structurally impossible for the UI to present a standard-atmosphere default as an observation.
 
 ---
 

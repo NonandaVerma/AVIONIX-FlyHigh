@@ -1,11 +1,11 @@
 # Development Roadmap
 
-**Last Reconciled:** 2026-12-11  
+**Last Reconciled:** 2026-12-14  
 **Sequencing Principle:** Ordered strictly by technical dependencies — correctness fixes and atmospheric physics before IFR radio navigation, coupled autopilot, and global multi-airport operations. Nothing currently working (`fdm.worker.js`, `electricalFuel.js`, `warnings.js`, `audioManager.js`, `checklists/`, `navigationState.js`, `InstructorPanel.jsx`, `RealTerrain.jsx`) is proposed for replacement.
 
 ---
 
-## Baseline Already Achieved (Phases 0–H + Four-Zone UI + Instructor)
+## Baseline Already Achieved (Phases 0–H + Four-Zone UI + Instructor + Weather Engine)
 
 - **Core Physics & Airframe:** 120 Hz JSBSim WASM worker (`c172s` production default), KR articulated 3D exterior & cockpit, unified input/axis arbitration (`KeyO` magnetos included), battery/alternator/fuel-valve systems.
 - **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`128` regional US airports), COM1/NAV1/XPDR state.
@@ -13,7 +13,23 @@
 
 ---
 
-## Recommended Next Phase: Phase 1-Next — Correctness Stabilization & JSBSim Atmospheric Weather
+## Delivered `2026-12-14`: Global Weather & Atmospheric Environment Engine
+
+**Status:** Stages 0–5 complete and `AUTOMATED VERIFIED` (144 checks). Stage 6 deferred by decision.
+
+- **Stage 0 — Audit:** [`docs/audit/weather-engine-stage0-audit.md`](docs/audit/weather-engine-stage0-audit.md). JSBSim's writable environmental properties were confirmed by reading the vendored C++ (`FGWinds.cpp`, `FGStandardAtmosphere.cpp`, `FGAuxiliary.cpp`), not assumed.
+- **Stage 1 — Data:** Open-Meteo (global model) + NOAA aviation weather (METAR/TAF/SIGMET), normalised to SI, with TTL/dedupe/stale-serve/backoff caching. **No new npm dependency.**
+- **Stage 2 — Position-aware evaluation:** `0.5 deg` lattice, temporal -> vertical -> horizontal interpolation, u/v wind vectors, documented missing-data policy ending in an explicitly-labelled ISA fallback.
+- **Stage 3 — JSBSim integration:** wind (NED ft/s), `delta-T`, `P-sl-psf`, `RH`, milspec turbulence. Proven not to teleport the aircraft, not to double-apply, and not to form a feedback loop.
+- **Stage 4 — Visualisation:** fog, sky, lighting, cloud decks and precipitation driven by engine output, with the previous hardcoded look preserved as the fallback.
+- **Stage 5 — Hazards & Instructor:** flight categories, icing/shear/convective/crosswind rules classified `ISSUED` / `MODELLED` / `DERIVED`, surfaced through the existing Instructor Panel with hysteresis and family deduplication.
+- **Stage 6 — Global/route verification:** **NOT DONE.** Deferred until multi-airport routing exists (Phase 4-Next), since the simulator currently departs and lands at KHAF only. Until then, no claim of verified global coverage is made.
+
+**Immediate weather follow-ons (small, high value):** a Kollsman altimeter subscale fed by the engine's QNH (`W6`); wiring TAF into a destination-weather view (`W5`); and a cheap three-coordinate check that distant locations return genuinely different data.
+
+---
+
+## Recommended Next Phase: Phase 1-Next — Correctness Stabilization
 
 **Why this must come next:**  
 1. Pilots currently fly in **permanent calm 1976 ISA air** (`0 kt` wind, `0` turbulence, static windsock), which prevents crosswind takeoffs/landings, altimetry/QNH training (`ALTIMETER` checklist stays manual), and wind-drift practice.

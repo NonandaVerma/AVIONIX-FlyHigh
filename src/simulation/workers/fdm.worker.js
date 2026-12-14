@@ -10,7 +10,7 @@
  * Verified end to end in Milestone 1 — see docs/implementation/milestone-1-jsbsim-wasm.md
  */
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
-import { T, TELEMETRY_SOURCES, CONTROL_DEFAULTS } from '../telemetry.js';
+import { T, TELEMETRY_SOURCES, CONTROL_DEFAULTS, ENVIRONMENT_DEFAULTS } from '../telemetry.js';
 import { createElectricalFuelSystem } from '../systems/electricalFuel.js';
 
 const SIM_RATE = 120;
@@ -89,6 +89,24 @@ let worstStepMs = 0;
 const controls = { ...CONTROL_DEFAULTS };
 
 /**
+ * ── ENVIRONMENT IN ──
+ *
+ * The weather engine's output, received on the `environment` message. Held
+ * here and applied once per message rather than once per step: these are
+ * atmospheric properties that change on a scale of seconds, and JSBSim
+ * recalculates its entire pressure column every time `delta-T` or `P-sl-psf`
+ * is written, so writing them 120 times a second would be both wasteful and
+ * pointless.
+ *
+ * Starts at ENVIRONMENT_DEFAULTS — a calm standard day — so the aircraft flies
+ * exactly as it did before the weather engine existed until real weather
+ * arrives. There is no state in which the aeroplane waits for weather.
+ */
+let environment = { ...ENVIRONMENT_DEFAULTS };
+/** Last values actually written to JSBSim, so unchanged values are not rewritten. */
+const appliedEnvironment = {};
+
+/**
  * Electrical and fuel-valve systems, which JSBSim's c172 configuration does
  * not model. Lives here, inside the worker, so it can GATE what JSBSim
  * receives — a master switch that does not disable the starter would be a
@@ -165,6 +183,11 @@ function resetToStart() {
   S('ic/w-fps', 0);
   if (!sdk.runIc()) throw new Error('JSBSim runIc() failed');
 
+  // runIc() re-initialises the atmosphere, so the cached "already applied"
+  // values are no longer true and every property must be written again.
+  for (const k of Object.keys(appliedEnvironment)) delete appliedEnvironment[k];
+  applyEnvironment();
+
   Object.assign(controls, CONTROL_DEFAULTS);
   systems.reset();
   systemsState = systems.step(controls, 0, 0);
@@ -204,6 +227,46 @@ function applyControls() {
   // master on, or with a flat battery, cranking does nothing — which is the
   // whole point of having a master switch.
   S('propulsion/starter_cmd', systemsState.starterAllowed ? c.starter : 0);
+}
+
+/**
+ * Apply the environment to JSBSim.
+ *
+ * ── THE RULES THIS FUNCTION OBEYS ──
+ *  1. It writes ONLY `atmosphere/*` properties. It never touches position,
+ *     velocity, attitude or any force. Weather is an input to the flight
+ *     model, not a substitute for it.
+ *  2. Every property is written AT MOST ONCE per update, and only when its
+ *     value has actually changed — so no quantity is ever applied twice and
+ *     no feedback loop can form.
+ *  3. Only the STEADY wind is written. JSBSim adds its own turbulence to it
+ *     (`total-wind-*` = steady + gust + turbulence). Writing the total back
+ *     into the steady wind would compound it every update, which is exactly
+ *     the feedback loop rule 2 exists to prevent.
+ *  4. `atmosphere/gust-*-fps` is deliberately left alone. Gustiness reaches
+ *     the aircraft through the milspec turbulence model instead, so the same
+ *     unsteadiness is never applied through two channels at once.
+ */
+function applyEnvironment() {
+  const e = environment;
+  const write = (prop, value) => {
+    if (value == null || !Number.isFinite(value)) return;
+    if (appliedEnvironment[prop] === value) return;
+    appliedEnvironment[prop] = value;
+    S(prop, value);
+  };
+
+  write('atmosphere/wind-north-fps', e.windNorthFps);
+  write('atmosphere/wind-east-fps', e.windEastFps);
+  write('atmosphere/wind-down-fps', e.windDownFps);
+
+  write('atmosphere/delta-T', e.deltaTRankine);
+  write('atmosphere/P-sl-psf', e.pressureSlPsf);
+  if (e.relativeHumidityPct != null) write('atmosphere/RH', e.relativeHumidityPct);
+
+  write('atmosphere/turb-type', e.turbType);
+  write('atmosphere/turbulence/milspec/severity', e.turbSeverityIndex);
+  write('atmosphere/turbulence/milspec/windspeed_at_20ft_AGL-fps', e.windspeed20ftFps);
 }
 
 // ── Telemetry out ───────────────────────────────────────────────────────────
@@ -338,6 +401,13 @@ self.onmessage = async ({ data }) => {
 
       case 'controls':
         Object.assign(controls, data.payload);
+        break;
+
+      // Environmental conditions from the weather engine. Atmospheric inputs
+      // only — see applyEnvironment() for the constraints this obeys.
+      case 'environment':
+        Object.assign(environment, data.payload);
+        applyEnvironment();
         break;
 
       case 'reset':

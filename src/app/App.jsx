@@ -30,6 +30,8 @@ import { ChecklistPanel } from './ChecklistPanel.jsx';
 import { KeyboardPanel } from './KeyboardPanel.jsx';
 import { InstructorBanner, InstructorPanel } from './InstructorPanel.jsx';
 import { useAircraftAudio } from '../audio/useAircraftAudio.js';
+import { startWeather, stopWeather } from '../weather/weatherRuntime.js';
+import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 
 const AIRPORT = DEFAULT_AIRPORT;
 const ORIGIN = originFor(AIRPORT);
@@ -159,9 +161,13 @@ export default function App() {
     });
 
     simulation.start(startPositionFor(AIRPORT));
+    // The weather engine reads the FDM's own telemetry for position and feeds
+    // environmental properties back in. It starts immediately and simply
+    // produces nothing until the FDM reports ready.
+    startWeather({ runwayHeadingDeg: AIRPORT.runway.headingDeg });
     // Debug handle for the automated flight tests and the browser console.
     if (import.meta.env.DEV) window.__sim = simulation;
-    return () => { off(); simulation.dispose(); };
+    return () => { off(); stopWeather(); simulation.dispose(); };
   }, [setStatus, setFlag]);
 
   const onPose = (position, quaternion) => {
@@ -212,6 +218,9 @@ export default function App() {
             of the viewport when the stack gets tall. */}
         <div className="left-rail">
           <TelemetryPanel />
+          {/* Weather telemetry. Sits directly beneath the flight telemetry it
+              complements, in the same card style — no new UI region. */}
+          <WeatherPanel />
           {/* Annunciators (only when a condition is active) and the audio
               mixer. The 3D stall light on the glareshield is untouched. */}
           <AnnunciatorPanel />
