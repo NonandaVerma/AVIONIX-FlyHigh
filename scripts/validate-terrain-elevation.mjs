@@ -97,7 +97,7 @@ console.log(`JSBSim's ellipsoidal altitude (N = ${geoidHeight(PTS[0].lat, PTS[0]
 
 const rows = [];
 for (const z of [10, 11, 12, 13, 14, 15]) {
-  const file = `experiments/geo-poc/k-z${z}.png`;
+  const file = `data/terrain-tiles/k-z${z}.png`;
   if (!existsSync(file)) { console.log(`z${z}: tile not downloaded, skipping`); continue; }
   const img = decodePng(readFileSync(file).buffer);
   // The tile that was downloaded is the one containing the ARP.

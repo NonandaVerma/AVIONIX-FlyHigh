@@ -11,8 +11,8 @@
  */
 import { chromium } from 'playwright-core';
 
-const SIM_URL = 'http://localhost:5173/'
-  + (process.env.AIRCRAFT ? `?aircraft=${process.env.AIRCRAFT}` : '');
+const SIM_URL = 'http://localhost:5173/?direct=1'
+  + (process.env.AIRCRAFT ? `&aircraft=${process.env.AIRCRAFT}` : '');
 
 const b = await chromium.launch({
   channel: 'chrome',

@@ -1,24 +1,72 @@
 # Testing & Verification Ledger
 
-**Last Reconciled:** 2026-12-14  
+**Last Reconciled:** 2026-12-16  
 **Policy:** Automated tests and developer manual confirmations are tracked strictly separately. Never cite an outdated test run as current if newer code edits occurred, and never present manual confirmation as an automated regression pass.
 
 ---
 
-## 0. Weather & Atmospheric Engine Suites (Verified `2026-12-14`)
+## 0D. Aviation Weather Request Resilience (Verified `2026-12-16`)
 
-**144 automated checks, 0 failures.** Three suites, split by what they need:
+*Executed AFTER all METAR query, timeout/cold-start, `/wx` proxy rename, and extension-diagnostic edits (`vite.config.js`, `aviationWeatherProvider.js`, `weatherEngine.js`, `weatherRuntime.js`, `constants.js`, `App.jsx`):*
+
+| Command / Suite | Measured Result (`2026-12-16`) | What Was Verified |
+|---|---|---|
+| `node node_modules/vite/bin/vite.js build` | **EXIT 0** (`674` modules, `501 ms`) | Production bundle built cleanly |
+| `npm run test:weather` | **PASSED (113/113)** *(0 failed)* | All prior 109 checks + 4 new tests covering `/wx` proxy path, `ids=<ICAO>` vs `bbox` (`12 s` vs `20 s`), `25 km` radius & stale-report fallback switching, single cold-start timeout retry without backoff poisoning, and distinct extension 403 / `Failed to fetch` / NOAA upstream 403 / 429 / non-JSON diagnostics |
+| `npm run test:airport` | **PASSED (18/18)** | Multi-airport catalogue, selection, runway/spawn, imagery & pattern suites |
+| `npm run test:weather:ui` | **PASSED (20/20)** | Left-rail weather panel, failure banner modes & clearing, instructor crosswind hysteresis |
+| `npm run test:weather:live` | **PASSED (27/27, 0 skipped)** | Live Open-Meteo + `/wx` KHAF METAR + JSBSim atmosphere & forced low-IFR scene response |
+| `npm run test:weather:global` | **PASSED (23/23, 0 skipped)** | 8-coordinate global Open-Meteo coverage, antimeridian, altitude & +12h variance |
+| [`scripts/airport-test/verify-multi-airport-correctness.mjs`](scripts/airport-test/verify-multi-airport-correctness.mjs) | **PASSED (25/25)** | All 4 airports (`KHAF`, `KSQL`, `KPAO`, `EGHI`) imagery, flattening, MFD, instructor, clouds |
+| [`scripts/airport-test/verify-multi-airport-spawn.mjs`](scripts/airport-test/verify-multi-airport-spawn.mjs) | **PASSED (24/24)** | All 4 airports runway mesh, JSBSim spawn & field elevations |
+| `vite preview --port 4173` `/wx` proxy + Playwright 4-airport check | **PASSED** (`KHAF`, `KSQL`, `KPAO`, `EGHI`) | Direct `/wx/metar?ids=...` (`342–425 B`, HTTP 200) vs `bbox` (`13,381 B`, ~39x larger); live sessions in `vite preview` applied `KHAF` (`ids=`, `342 B`), `KSQL` (`ids=`, `397 B`), `EGHI` (`ids=`, `425 B`), and fell back cleanly at `KPAO` (`ids=` overnight `05:00Z` report > 2 h -> `bbox` `19,610 B` -> `KNUQ` `8.78 km` `7.5 min` old) |
+| [`scripts/verify-controls.mjs`](scripts/verify-controls.mjs) | **FAILED (`TimeoutError` at line 22)** | Confirmed unchanged pre-existing failure on retired `window.__cockpitControls` |
+
+---
+
+## 0C. Multi-Airport Correctness Pass (Verified `2026-12-16`)
+
+*Executed AFTER all Multi-Airport Correctness Pass edits (Items 1–5 + shared `navigationState.js` singleton):*
+
+| Script / Suite | Result (`2026-12-16`) | Scope & Measured Results | Notes & Limitations |
+|---|---|---|---|
+| `node node_modules/vite/bin/vite.js build` | **EXIT 0** (`674` modules, `466 ms`) | Production bundle compiles cleanly | Vite >500 kB chunk-size notice unchanged |
+| `npm run test:weather` | **PASSED (109/109)** | Offline weather unit + JSBSim suites, including 2 new tests for high cover with `baseMslM === null` generating `cloudLayers > 0` & `cloudRenderBaseMslM > 0` while keeping reported ceiling `null` | Pure unit + headless Node JSBSim |
+| `npm run test:airport` | **PASSED (18/18)** | 6 catalogue/DISPUTED tests + 4 selection tests + 5 Phase D runway/spawn tests + **3 new correctness unit tests** (`imageryProvider` CONUS vs EOX `s2cloudless_3857` `CC BY 4.0` vs terrain-only fallback; active-airport `movingMap.js` drawing `EGHI` without `KHAF`; active-airport `buildPatternRoute()` + `+800 ft AGL` field-relative altitudes) | Pure Node unit tests |
+| [`scripts/airport-test/verify-multi-airport-correctness.mjs`](scripts/airport-test/verify-multi-airport-correctness.mjs) | **PASSED (25/25)** | All 4 airports (`KHAF`, `KSQL`, `KPAO`, `EGHI`) booted via UI: verified `usgs-naip` vs `eox-s2-2016` (`100` HTTP 200 EOX tiles at `EGHI`, `0` NAIP 404s across all 4), `RunwayFlattening` below `y = 0` at every runway sample point, active-airport MFD (`mfd=true`), active-airport Instructor pattern (`KHAF12`/`KSQL12`/`KPAO13`/`EGHI02`), and `cloudLayers=3` under forced 78% / `null`-base cloud snapshot | EOX Sentinel-2 `2016` is `~10 m` (`CC BY 4.0`) vs NAIP `~1 m`; terrain-only fallback tested offline via unit test |
+| [`scripts/airport-test/verify-airport-selection.mjs`](scripts/airport-test/verify-airport-selection.mjs) | **PASSED (23/23)** | Light theme, 4 terrain JPEGs, `Field details`, `EGHI` `DISPUTED` disclosure, responsive viewports, prod `?direct=1` ignored | Pre-existing Phase C/C.1 suite |
+| [`scripts/airport-test/verify-multi-airport-spawn.mjs`](scripts/airport-test/verify-multi-airport-spawn.mjs) | **PASSED (24/24)** *(re-run cleared prior transient upstream HTTP 502 on KHAF)* | Runway mesh center/heading & JSBSim spawn (`0.00–0.02 m`), field elevation + gear (`1.32–1.35 m` AGL), zero console/page errors across all 4 airports | First sequential run hit 1 transient external upstream `502` on KHAF (`23/24`); re-run passed `24/24` |
+| [`scripts/validate-coordinates.mjs`](scripts/validate-coordinates.mjs) | **ALL CHECKS PASSED** (`4` airports) | Unchanged source residuals (`KHAF` `+1.2 m`, `KSQL` `-2.4 m`, `KPAO` `+0.3 m`, `EGHI` `-166.4 m DISPUTED`) | Re-confirmed |
+| `npm run test:weather:ui` / `npm run test:weather:live` / `npm run test:weather:global` | **UI: 20/20** · **LIVE: 27/27** · **GLOBAL: 22/23** *(1 live-forecast variance)* | UI panel + live Open-Meteo/NOAA METAR + JSBSim atmosphere verified cleanly; in `test:weather:global`, 1 of 8 live sites showed minimal `+12h` change in live Open-Meteo forecast (`7/8` sites changed) | Live upstream weather dependent |
+| Hosted KHAF Cockpit Suites (`verify-instruments.mjs`, `verify-mfd-map.mjs`, `verify-ui-layout.mjs`, `verify-phase-e.mjs`, `verify-phase-h-checklists.mjs`, `verify-instructor.mjs`) | **INST: 15/15** · **MFD: ALL PASSED** · **UI: ALL PASSED (114)** · **PHASE E: 38/38** · **CHK: 14/14** · **INSTR: 14/14** | Full regression pass against post-edit Vite dev server; `verify-phase-e.mjs` now passes `38/38` deterministically (including `Direct-To cancels`) via shared `navigationState.js` singleton | Temporary `docs/implementation/*.png` cleaned after run; pre-existing `verify-controls.mjs` remains stale/failing on retired `window.__cockpitControls` |
+
+### Measured Per-Airport Runway Terrain Offsets (`verify-multi-airport-correctness.mjs`, `2026-12-16`)
+
+`TerrariumMeshPlugin` stores mesh vertices at `height = 0` on the ellipsoid and displaces via GPU `displacementMap` + `sampleGrid()` raycasting; `RunwayFlattening` clamps overlapping `displacementMap` texels inside a `>= ±65 m` centerline corridor (with `30 m` cosine feather ramp) down to `<= fieldElevationM - 0.15 m` (below `y = 0` asphalt plane):
+
+| ICAO | Imagery Provider | Textured Meshes | NAIP 404s | `spawnY` (m) | `centerY` (m) | `leY` (m) | `heY` (m) | Pre-Fix State |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| `KHAF` | `usgs-naip` (`~1 m`, PD) | 25 | 0 | `-0.34` | `-6.90` | `-0.20` | `-10.80` | `1.91 m` prior offset; clamped below asphalt |
+| `KSQL` | `usgs-naip` (`~1 m`, PD) | 28 | 0 | `-0.19` | `-0.18` | `-0.17` | `-0.21` | Clamped flat below asphalt |
+| `KPAO` | `usgs-naip` (`~1 m`, PD) | 23 | 0 | `-0.16` | `-0.15` | `-0.16` | `-0.17` | Previously `+2.01 m` / `+1.28 m` DEM bump mid-runway |
+| `EGHI` | `eox-s2-2016` (`~10 m`, `CC BY 4.0`, `100` EOX tiles) | 16 | 0 | `-4.19` | `-2.08` | `-4.29` | `-0.21` | Previously `83` NAIP 404s & untextured terrain |
+
+---
+
+## 0. Weather & Atmospheric Engine Suites (Verified `2026-12-14`, Re-run `2026-12-16`)
+
+**177 automated checks, 0 failures** (`2026-12-15`). Three suites, split by what they need:
 
 | Script | Checks | Network | What It Actually Proves | Limitations |
 |---|---|---|---|---|
 | [`scripts/weather-test/unit/*.test.mjs`](scripts/weather-test/unit/) | **93 PASSED** | No | Wind convention & u/v interpolation across the 360/0 seam; ISA against published 1976 table values; density/pressure altitude; antimeridian & pole handling; bilinear weights summing to 1 and reproducing node values exactly; temporal/vertical/horizontal interpolation against hand-computed arithmetic; cache TTL/dedupe/backoff/LRU/expiry; **malformed, null-filled and truncated provider responses**; METAR string forms (`10+`, `1 1/2`), AGL->MSL cloud bases, ceiling rules; advisory hysteresis sequences; fog/overcast/precipitation visual mapping | Pure logic only — proves nothing about the browser, the network or JSBSim |
 | [`scripts/weather-test/jsbsim-environment.test.mjs`](scripts/weather-test/jsbsim-environment.test.mjs) | **9 PASSED** | No | Runs the **real JSBSim WASM with the production `c172s`**. Every `atmosphere/*` property is accepted and reads back (not silently ignored); 270/20 yields the predicted NED components; a 20 kt headwind adds ~20 kt **airspeed** while groundspeed is untouched at that instant; crosswind drifts ground track **without yawing**; **50 identical writes do not compound** (no feedback loop); **an environment write never moves the aircraft** (lat/lon/alt/u/v/w bit-identical); temperature bias produces the requested OAT; a 24 hPa lower QNH raises pressure altitude ~660 ft; milspec severity 4 perturbs the wind, severity 0 is perfectly steady | Headless Node — no rendering, no UI, no provider |
 | [`scripts/weather-test/verify-weather-live.mjs`](scripts/weather-test/verify-weather-live.mjs) | **27 PASSED** | **Yes** | End-to-end against the real providers: snapshot produced from live data (not fallback), evaluated at the aircraft's own coordinates, 4-corner interpolation, plausible temperature/QNH/density altitude, **a real KHAF METAR matched and applied** (`0.1 km`, `15 min` old), only 2 HTTP fetches (not per-frame), **the steady wind in JSBSim equals what was sent to `1e-6` fps**, and a **forced low-IFR override** drives fog `26 km -> 6 km`, sun `2.9 -> 0.64`, greyed fog colour and spawned rain particles | A provider outage is reported as SKIP, not failure — this tests our integration, not NOAA's uptime |
-| [`scripts/weather-test/verify-weather-ui.mjs`](scripts/weather-test/verify-weather-ui.mjs) | **15 PASSED** | **Yes** | Weather card renders in the existing left rail; **every row carries a derivation tag**; source and age are stated; a fallback renders as `NO DATA` + "not a forecast"; a 25 kt crosswind raises a `WARNING` tagged `DERIVED`; **exactly one crosswind advisory** (regression for the duplicate-guidance defect); hysteresis holds the advisory at 13 kt; **instructor flight guidance is not displaced** | Does not OCR the canvas; advisory thresholds are exercised via forced snapshots, not a flown approach |
+| [`scripts/weather-test/verify-weather-ui.mjs`](scripts/weather-test/verify-weather-ui.mjs) | **20 PASSED** | **Yes** | Weather card renders in the existing left rail; **every row carries a derivation tag**; source and age are stated; a fallback renders as `NO DATA` + "not a forecast"; a 25 kt crosswind raises a `WARNING` tagged `DERIVED`; **exactly one crosswind advisory** (regression for the duplicate-guidance defect); hysteresis holds the advisory at 13 kt; **instructor flight guidance is not displaced** | Does not OCR the canvas; advisory thresholds are exercised via forced snapshots, not a flown approach |
 
 | [`scripts/weather-test/verify-global-coverage.mjs`](scripts/weather-test/verify-global-coverage.mjs) | **22 PASSED** | **Yes** | **Global provider sanity check.** Drives the real grid + interpolator at 8 deliberately distant coordinates — KHAF, Calgary, London, Delhi, Queenstown (southern hemisphere), 82S (extreme latitude), mid-Pacific (no land, no station) and 179.9E (antimeridian). Proves all 8 return real provider data with **no silent ISA fallback**; all 28 pairs are meteorologically distinguishable (max spread `36.1 C`, `56 kt`, `22.8 hPa`); the tropics are warmer than the polar site; every dataset is 54 hourly UTC steps bracketing the valid time with no clamping; labels are `FORECAST`/`INTERPOLATED` and **never `OBSERVED`**; wind varies with altitude at all 8; the forecast advances over 12 h at all 8; the antimeridian resolves across the seam (`179.5` and `-180`); and 32 evaluations cost **8 HTTP batches and 132 cache hits** | **Coverage is verified at these 8 coordinates only.** This is NOT Stage 6 (route-based verification across a flown track), which remains deferred |
 
-**Commands:** `npm run test:weather` (offline: 102 checks) · `npm run test:weather:live` · `npm run test:weather:ui` · `npm run test:weather:global`
+**Commands:** `npm run test:weather` (offline: **107** checks) · `npm run test:weather:live` · `npm run test:weather:ui` · `npm run test:weather:global`
 
 ### Defects found and fixed during this work
 
@@ -27,10 +75,27 @@
 | **W1** | **Duplicate instructor guidance** — a superseded "Crosswind 18 kt" was displayed beside the current "Crosswind 25 kt" because the panel merged new advisories on top of old ones. Violates "avoid duplicate guidance". | **Reading test output — no assertion caught it.** A regression assertion now exists. |
 | **W2** | **Geopotential/geometric mixing in `isaPressure()`** — the tropopause reference pressure recursed with `11000` as a *geometric* altitude when it is defined at 11 km *geopotential*, skewing all stratospheric pressure by `0.3%`. Harmless for a C172 but exactly the error the module exists to prevent. | Unit test against published 1976 table values |
 | **W3** | **`lastShownAtMs` defaulted to `0`** in advisory repeat-suppression, so a never-shown advisory compared `now - 0 >= 120000` and was treated as already-alerted. `Date.now()` masks this completely. | Unit test with an injected fake clock |
+| **W8** | **The weather proxy was missing from `vite preview`** — `vite.config.js` declared it under `server.proxy` only, which does **not** apply to preview, while its own comment claimed it did. Anyone running a built app silently lost every observation; the cloud ceiling then fell back to an LCL estimate reading `428 ft` against an observed `1,300 ft`, and the flight category to LIFR against MVFR. Proxy is now one shared constant used by both servers. | A user compared the in-app weather panel against the live KHAF METAR and asked why they disagreed |
+| **W7** | **Surface-parcel LCL was a bad cloud-base model** — wrong by ~3x in a marine layer, which is KHAF's normal regime. On `2026-12-15` the station reported `12/12` (zero spread), which would have put cloud on the ground against an observed 1,100 ft base. Replaced by the model's own per-level cloud profile; LCL retained as a diagnostic only. | Investigating the ceiling mismatch above |
+| **W6** | **Backoff discarded the original error** — a suppressed retry reported the bare word `backoff`, so the panel said the provider was unreachable without saying why, exactly when a user was trying to diagnose it. The first failure's reason, retry countdown and failure count are now carried through. | A user's panel read `Aviation weather unreachable — backoff` |
 | **W5** | **Cache statistics did not count grid traffic** — `GlobalWeatherGrid` reaches the cache through `isFresh()`/`set()` rather than `cache.get()`, so its HTTP batches and hits were invisible to `cache.stats`. The live suite's "requests are cached, not per-frame" assertion was therefore **passing on an empty number**. The grid now records its own batches, nodes and hits, and both suites assert on real figures. | The global-coverage script reported `0 HTTP batches` for data that had demonstrably been fetched |
 | **W4** | **`verify-instruments.mjs` asserted `IAS != TAS`** — true only because the simulator always flew a standard atmosphere. With real weather (`1026 hPa`, near sea level) they legitimately coincide. **A genuine behaviour change caused by the weather engine**, not a bug papered over. Replaced with the atmosphere-independent `TAS = IAS / sqrt(sigma)`, which is a stronger check. | Running the existing suite after integration |
 
 *Test-authoring errors corrected along the way (recorded so they are not repeated): asserting that a headwind reduces **groundspeed** (JSBSim propagates inertial velocity, so wind changes **airspeed** instantly); reading telemetry before the worker's next 120 Hz batch; comparing `total-wind` (which includes turbulence) against the steady wind sent; a forced-snapshot override being overwritten by the engine's own 1 Hz tick.*
+
+---
+
+## 0B. Multi-Airport Foundation, Selection & Runway/Spawn Suites (Verified `2026-12-15`)
+
+*Executed after Phase B (`airportCatalogue.js`, `airports.js`), Phase C/C.1 (`AirportSelectionScreen.jsx`), and Phase D (`runwayGeometry.js`, `spawnConfig.js`, `spawnPosition.js`, `App.jsx`, `Airport.jsx`):*
+
+| Script / Suite | Result (`2026-12-15`) | Scope & Measured Results | Limitations |
+|---|---|---|---|
+| `npm run test:airport` ([`airportCatalogue.test.mjs`](scripts/airport-test/unit/airportCatalogue.test.mjs) + [`airportSelection.test.mjs`](scripts/airport-test/unit/airportSelection.test.mjs) + [`runwayAndSpawn.test.mjs`](scripts/airport-test/unit/runwayAndSpawn.test.mjs)) | **PASSED (15/15)** | 6 catalogue/datum/DISPUTED tests + 4 Phase C/C.1 selection/store tests + 5 Phase D endpoint-derived runway geometry (`KSQL` `181.5 m` offset, endpoint reconstruction `< 1e-6 m`), runway-aligned spawn bounds, `EGHI` `DISPUTED` endpoint enforcement (`~1,720.6 m`), and OOB rejection tests | Pure Node unit tests; does not exercise WebGL or live worker |
+| [`scripts/airport-test/verify-multi-airport-spawn.mjs`](scripts/airport-test/verify-multi-airport-spawn.mjs) | **PASSED (24/24)** | Independently selects & boots `KHAF`, `KSQL`, `KPAO`, `EGHI` in Chromium: verifies Three.js runway mesh center/width/length/heading match `computeRunwayGeometry()`, JSBSim spawns at runway centerline (`dist <= 0.04 m`, `hdgErr <= 0.04°`, `ON_GROUND=1`, exact field elevation + gear), RealTerrain raycasts (`spawnY = 1.98–2.01 m`), 0 console/page errors | `EGHI` Terrarium tiles load (`78` meshes) without imagery because `NAIP_URL` returns `83` HTTP 404s outside CONUS; `KPAO` DEM (`+2.01 m`) protrudes through flat runway without polygon flattening |
+| [`scripts/airport-test/verify-airport-selection.mjs`](scripts/airport-test/verify-airport-selection.mjs) | **PASSED (23/23)** | Light theme (`#F5F7FA` / `#FFFFFF` / `#172B3A`); zero SVG diagrams or overlaid badges; all 4 terrain overview JPEGs (`800×450`); `EGHI` `Unconfirmed` disclosure; `Field details` modal; keyboard & mouse selection; `KHAF` & `EGHI` real session boots; responsive (`1366×768`, `768×1024`, `390×844`); `vite preview` ignores `?direct=1` | `EGHI` card overview uses EOX Sentinel-2 `2024` (`~10 m`, `CC BY-NC-SA 4.0` non-commercial) |
+| [`scripts/validate-coordinates.mjs`](scripts/validate-coordinates.mjs) | **ALL CHECKS PASSED** (`4` airports) | Residuals: `KHAF` `+1.2 m` (`137.30°T` vs `137°T`, ARP→Mid `14.1 m`); `KSQL` `-2.4 m` (`138.08°T` vs `138°T`, ARP→Mid `181.5 m`); `KPAO` `+0.3 m` (`141.78°T` vs `142°T`, ARP→Mid `4.8 m`); `EGHI` **`-166.4 m DISPUTED`** (`1720.6 m` derived vs `1887.0 m` / `6191 ft` published; bearing `19.35°T` vs `19°T`, ARP→Mid `0.8 m`) | **`EGHI` runway length discrepancy is unconfirmed against UK AIP**; global airport support is NOT claimed (4 records only) |
+| **Post-Phase-D Full KHAF Regression Re-Run (`2026-12-15`)** | `vite build`: **0** (`673` modules, `449 ms`) · `npm run test:weather`: **107 PASSED** · `verify-ui-layout.mjs`: **114/114 PASSED** · `verify-instruments.mjs`: **15/15 PASSED** · `verify-mfd-map.mjs`: **ALL CHECKS PASSED** · `verify-phase-e.mjs`: **38/38 PASSED** · `verify-phase-h-checklists.mjs`: **14/14 PASSED** · `verify-instructor.mjs`: **14/14 PASSED** · `npm run test:weather:ui`: **20/20 PASSED** | Confirms zero regressions across HUD layout, instruments, MFD map, radios/navigation (`488 airports, 159 runways`), checklists, instructor, and weather engine/UI using dev-only `?direct=1`. Pre-existing `verify-controls.mjs` (`TimeoutError` on `window.__cockpitControls`) unchanged. | Active Playwright regression suites use dev-only `?direct=1` to bypass manual selection; temporary screenshots in `docs/implementation/` deleted after run. |
 
 ---
 
@@ -110,6 +175,7 @@ The following runtime behaviors were manually exercised and confirmed by the dev
    - `node scripts/verify-phase-e.mjs` (38 radio/geodesic nav checks)
    - `node scripts/verify-phase-g.mjs` (31 audio-node/warning checks)
    - `node scripts/verify-phase-h-checklists.mjs` (14 checklist-integrity checks)
-3. **Weather Engine:** `npm run test:weather` (offline, 102 checks — run after ANY change to `src/weather/`, `telemetry.js` or `fdm.worker.js`), then `npm run test:weather:live` and `npm run test:weather:ui` when a network is available.
-4. **Production Build Check:** `node node_modules/vite/bin/vite.js build`
-5. **Full Cockpit Flight:** Preserve existing recording [`test-results/cockpit-flight/full-c172s-cockpit-flight.webm`](test-results/cockpit-flight/full-c172s-cockpit-flight.webm) as archival baseline; do not re-run routinely unless autopilot/flight-model physics change.
+3. **Multi-Airport Data, Selection, Spawn & Correctness:** `npm run test:airport` (`18` unit checks), `node scripts/validate-coordinates.mjs` (all 4 catalogue airports + residuals summary), `node scripts/airport-test/verify-airport-selection.mjs` (`23` browser selection & light-UI checks), `node scripts/airport-test/verify-multi-airport-spawn.mjs` (`24` 4-airport runway/terrain/JSBSim checks), and `node scripts/airport-test/verify-multi-airport-correctness.mjs` (`25` cross-airport imagery/flattening/MFD/instructor/cloud checks). *(Note: the core KHAF cockpit suites above use the dev-only `?direct=1` query flag to enter KHAF directly.)*
+4. **Weather Engine:** `npm run test:weather` (offline, **113** checks — run after ANY change to `src/weather/`, `telemetry.js` or `fdm.worker.js`), then `npm run test:weather:live`, `npm run test:weather:ui` and `npm run test:weather:global` when a network is available (**27 / 20 / 23**).
+5. **Production Build Check:** `node node_modules/vite/bin/vite.js build`
+6. **Full Cockpit Flight:** Preserve existing recording [`test-results/cockpit-flight/full-c172s-cockpit-flight.webm`](test-results/cockpit-flight/full-c172s-cockpit-flight.webm) as archival baseline; do not re-run routinely unless autopilot/flight-model physics change.

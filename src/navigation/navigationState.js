@@ -18,7 +18,7 @@
  * Selecting a destination does not move the aeroplane. This is avionics state
  * and lives with the other avionics state, not in `aircraftControls`.
  */
-import db from './navDatabase.json';
+import db from './navDatabase.json' with { type: 'json' };
 import { distanceMeters, bearingDeg, legDeviation, wrap360 } from './geo.js';
 
 export const NAV_DB = db;
@@ -26,7 +26,9 @@ export const NAV_DB = db;
 /** Metres. Inside this AND past abeam, a waypoint counts as reached. */
 const CAPTURE_RADIUS_M = 900;
 
-const state = {
+// Back navigation state on globalThis so Vite HMR timestamps (`?t=...`) and dynamic
+// test `import('/src/navigation/navigationState.js')` always read the same instance.
+const state = (globalThis.__SIM_NAV_STATE ??= {
   /** Active Direct-To waypoint, or null. */
   directTo: null,
   /** Ordered flight-plan waypoints. */
@@ -35,7 +37,7 @@ const state = {
   activeLeg: 0,
   /** Where the current leg started — the aircraft, or the previous waypoint. */
   legOrigin: null,
-};
+});
 
 /* ─────────────────────────── database lookup ──────────────────────────── */
 

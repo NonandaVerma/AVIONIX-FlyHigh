@@ -1,6 +1,6 @@
 # Documentation Index
 
-**Last Reconciled:** 2026-12-14  
+**Last Reconciled:** 2026-12-15  
 This index catalogs **all 75 Markdown files** across the repository: 7 authoritative root documents, 39 project-authored docs under [`docs/`](docs/) and [`test-results/`](test-results/), and 29 upstream reference docs under [`research/`](research/).
 
 ---
@@ -45,7 +45,7 @@ This index catalogs **all 75 Markdown files** across the repository: 7 authorita
 | [`docs/implementation/radio-system-implementation.md`](docs/implementation/radio-system-implementation.md) | Phase E COM1/NAV1/XPDR state, octal checks, bus gating | **Current (reconciled 2026-12-11)** | Clarifies Phase G audio now exists (COM/NAV routing still unlinked) |
 | [`docs/assets/aircraft-assets.md`](docs/assets/aircraft-assets.md) | 3D aircraft & cockpit GLB asset provenance & licensing status | **Current (reconciled 2026-12-11)** | Documents active KR GLB, marks `plane.glb`/`cockpit.glb` removed, flags `ATTRIBUTION.txt` debt |
 | [`docs/architecture/flight-dynamics.md`](docs/architecture/flight-dynamics.md) | Phase 0 JSBSim WASM worker architectural proposal | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (`c172s`, `fdm.worker.js`, string-keyed SDK calls) |
-| [`docs/architecture/simulation-data-flow.md`](docs/architecture/simulation-data-flow.md) | Phase 0 telemetry/control channel specification | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (46-slot `telemetry.js`, object controls, 5 edge events) |
+| [`docs/architecture/simulation-data-flow.md`](docs/architecture/simulation-data-flow.md) | Phase 0 telemetry/control channel specification | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (`telemetry.js` now **55 slots**, object controls, 5 edge events) |
 | [`docs/architecture/system-design.md`](docs/architecture/system-design.md) | Phase 0 system contract, coordinate & dual-camera plan | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (`RealTerrain.jsx`, `logarithmicDepthBuffer`, `c172s`) |
 | [`docs/architecture/info.md`](docs/architecture/info.md) | Beginner-friendly stack guide & mentor Q&A notes | **Historical / Reference (reconciled)** | Retains explanations; top notice flags `c172s`, `RealTerrain.jsx`, and non-Zustand telemetry |
 
@@ -72,7 +72,7 @@ This index catalogs **all 75 Markdown files** across the repository: 7 authorita
 | Path | Purpose | Status | Notes |
 |---|---|---|---|
 | [`docs/research/existing-projects.md`](docs/research/existing-projects.md) | Phase 0 audit of 4 cloned reference repos | **Historical** | Findings preserved; project uses JSBSim `c172s` + `3d-tiles-renderer` |
-| [`docs/research/feasibility-report.md`](docs/research/feasibility-report.md) | Phase 0 CesiumJS vs Three.js & WASM feasibility decision | **Historical** | Core Three.js + 120 Hz JSBSim WASM decision adopted; `c172s` & `3d-tiles` evolved |
+| [`docs/research/feasibility-report.md`](docs/research/feasibility-report.md) | Phase 0 CesiumJS vs Three.js & WASM feasibility decision | **Historical** | Records WHY CesiumJS was **rejected** — it is not and never has been a dependency. Three.js + R3F + `3d-tiles-renderer` + 120 Hz JSBSim WASM were adopted instead |
 | [`docs/research/geospatial-data-sources.md`](docs/research/geospatial-data-sources.md) | Zero-cost geospatial imagery/elevation source & licensing survey | **Historical (CTB plan `SUPERSEDED`)** | URLs/terms valid; CTB/Docker quantized-mesh dropped for `TerrariumMeshPlugin` |
 | [`docs/research/licensing-review.md`](docs/research/licensing-review.md) | Phase 0 code, WASM LGPL-2.1 & asset licensing review | **Historical (partially outdated §3–4)** | LGPL-2.1 & no-copy rules valid; Esri/steam-gauge plan superseded by NAIP & KR GLB |
 | [`docs/research/technology-evaluation.md`](docs/research/technology-evaluation.md) | Phase 0 frontend/WebGL2/Worker stack validation | **Historical (partially superseded)** | Worker/WebGL2/`Float64Array` rules current; tile proxy & `c172p` notes superseded |

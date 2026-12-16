@@ -4,16 +4,20 @@
  * Replaces the procedural `Terrain.jsx` with actual elevation and photography
  * for wherever the aircraft happens to be.
  *
- *   elevation : AWS Terrarium PNG tiles        (open data, no key)
- *   imagery   : USGS NAIP, ~1 m, US only       (public domain, no key)
+ *   elevation : AWS Terrarium PNG tiles        (open data, global, no key)
+ *   imagery   : USGS NAIP (~1 m, CONUS) or
+ *               EOX Sentinel-2 2016 (~10 m, global, CC BY 4.0) or
+ *               shaded terrain-only fallback when imagery is unreachable
  *   renderer  : 3d-tiles-renderer (Apache-2.0) via its R3F bindings
  *
- * Both endpoints were verified to return HTTP 200 unauthenticated in
- * docs/research/geospatial-implementation-audit.md.
+ * Imagery provider selection is intentionally independent of AWS Terrarium
+ * elevation. Airport runway footprints are flattened via `TileFlatteningPlugin`
+ * at y = -0.15 m in the local ENU runway plane so bare-earth DEM undulations
+ * never protrude through flat runway asphalt or z-fight with it.
  *
  * ── How it lines up with the simulation ──
  * The tiles are built on the WGS84 ellipsoid, i.e. in ECEF. Our scene is a
- * local ENU frame with its origin at the KHAF airport reference point. So the
+ * local ENU frame with its origin at the active airport reference point. So the
  * whole tile set is transformed by the INVERSE of the east-north-up frame at
  * that origin, which drops the globe into our local coordinates exactly.
  *
@@ -27,25 +31,20 @@
  * comment on `frameHeightM` below. The geoid module is still the thing that
  * reconciles the two datums and becomes required for a true ECEF globe; it is
  * loaded and its value logged, not silently discarded.
- *
- * Measured result: terrain sits 1.91 m from the runway plane at the airport
- * (`scripts/verify-terrain-alignment.mjs`).
  */
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TilesRenderer, TilesPlugin, TilesRendererContext } from '3d-tiles-renderer/r3f';
-import { TerrariumMeshPlugin, XYZTilesOverlay, TileFlatteningPlugin } from '3d-tiles-renderer/plugins';
+import { TerrariumMeshPlugin, XYZTilesOverlay } from '3d-tiles-renderer/plugins';
 import { WGS84_ELLIPSOID } from '3d-tiles-renderer';
 import { loadGeoid, geoidHeight, isGeoidLoaded } from '../utils/geoid.js';
-import { DEFAULT_AIRPORT } from './airports.js';
+import { DEFAULT_AIRPORT, originFor } from './airports.js';
+import { computeRunwayGeometry } from './runwayGeometry.js';
+import { IMAGERY_PROVIDERS, selectImageryProvider, probeImageryProvider } from './imageryProvider.js';
 
 /** Open elevation tiles — AWS Open Data, no account, no key. */
 const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
-
-/** USGS NAIP aerial imagery — public domain, no key. US coverage only. */
-const NAIP_URL =
-  'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
 
 /**
  * Elevation detail. z13 is where the sampled elevation converges at KHAF
@@ -53,21 +52,44 @@ const NAIP_URL =
  * z14 gives 7.6 m/px, which is finer than the source DEM anyway.
  */
 const MAX_ELEVATION_ZOOM = 14;
-/**
- * Imagery detail cap.
- *
- * MEASURED, not guessed: at z17-z19 the NAIP service returns 404 for this
- * area — its pre-rendered cache does not go that deep along this stretch of
- * coast, even though the service advertises 24 levels globally. Requesting
- * them produced 30 failed requests per load and an "image could not be
- * decoded" error as the 404 body was handed to the decoder.
- *
- * z16 is ~2.4 m/px here, finer than the terrain mesh can show anyway.
- */
-const MAX_IMAGERY_ZOOM = 16;
+
+/** Flattening pad height below runway plane (y = 0) to prevent DEM bumps and z-fighting. */
+const RUNWAY_FLATTEN_OFFSET_M = -0.15;
+// Pad reaches >= 65 m off-centerline (> 1 z14 DEM vertex spacing ~61 m) so
+// triangles spanning narrow 21 m runways (KPAO/KSQL) have all vertices pinned
+// at `flatMslM` rather than interpolating off the feather ramp.
+const RUNWAY_PAD_SHOULDER_M = 65;
+const RUNWAY_PAD_END_M = 65;
+const RUNWAY_FEATHER_M = 30;
 
 export function RealTerrain({ airport = DEFAULT_AIRPORT, onReady }) {
   const [geoidReady, setGeoidReady] = useState(isGeoidLoaded());
+  const candidateProvider = useMemo(() => selectImageryProvider(airport), [airport]);
+  const [resolvedProvider, setResolvedProvider] = useState(null);
+
+  // Resolve imagery provider once per airport BEFORE mounting <TilesRenderer>
+  // so TerrariumMeshPlugin is never torn down and recreated mid-flight.
+  useEffect(() => {
+    let alive = true;
+    setResolvedProvider(null);
+    probeImageryProvider(candidateProvider, airport)
+      .then((res) => {
+        if (!alive) return;
+        const chosen = res.ok ? res.provider : IMAGERY_PROVIDERS.TERRAIN_ONLY;
+        if (!res.ok) {
+          console.warn(
+            `[RealTerrain] ${candidateProvider.id} unavailable (HTTP ${res.status ?? 'err'}); `
+            + 'falling back to shaded AWS Terrarium terrain-only rendering',
+          );
+        } else {
+          console.info(
+            `[RealTerrain] imagery=${chosen.id} (~${chosen.approxResolutionM ?? '?'} m, ${chosen.license})`,
+          );
+        }
+        setResolvedProvider(chosen);
+      });
+    return () => { alive = false; };
+  }, [airport, candidateProvider]);
 
   // The geoid grid must be in memory before we can place the frame correctly.
   useEffect(() => {
@@ -142,59 +164,215 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, onReady }) {
   const groupRef = useRef();
 
   /**
-   * Built ONCE and memoised.
-   *
-   * Constructing the overlay inline inside the plugin `args` created a fresh
-   * instance on every React render. The R3F binding then tore down and rebuilt
-   * the plugin underneath the running tile set, and in-flight tiles ended up
-   * dereferencing a disposed image source — surfacing as
-   * "Cannot read properties of null (reading 'maxLevel')" during flight.
+   * Built ONCE per resolved imagery provider and memoised cleanly so tiles are
+   * never recreated beneath an active render tree.
    */
-  const terrainArgs = useMemo(
-    () => ({
+  const terrainArgs = useMemo(() => {
+    if (!resolvedProvider) return null;
+    const hasOverlay = Boolean(resolvedProvider.url && resolvedProvider.maxZoom > 0);
+    return {
       url: TERRARIUM_URL,
       maxZoom: MAX_ELEVATION_ZOOM,
       projection: 'ellipsoid',
       useRecommendedSettings: true,
       // `levels` is the LEVEL COUNT (0..levels-1); `maxZoom` is the terrain
       // plugin's own option and does not reach the overlay.
-      overlay: new XYZTilesOverlay({ url: NAIP_URL, levels: MAX_IMAGERY_ZOOM + 1 }),
-      applyOverlayTexture: true,
-    }),
-    [],
-  );
+      overlay: hasOverlay
+        ? new XYZTilesOverlay({ url: resolvedProvider.url, levels: resolvedProvider.maxZoom + 1 })
+        : null,
+      applyOverlayTexture: hasOverlay,
+    };
+  }, [resolvedProvider]);
 
-  if (!frame) return null;
+  if (!frame || !terrainArgs) return null;
 
   return (
     <group ref={groupRef} matrixAutoUpdate={false} onUpdate={(g) => g.matrix.copy(frame)}>
       <TilesRenderer>
-        {/*
-          Terrain mesh built straight from Terrarium PNG elevation, with the
-          NAIP imagery applied as the surface texture. `projection: ellipsoid`
-          gives true curved-Earth geometry; the group transform above puts it
-          into our local frame.
-        */}
         <TilesPlugin plugin={TerrariumMeshPlugin} args={terrainArgs} />
-        {/*
-          Flattens the terrain inside a polygon to a fixed height. The DEM is a
-          few metres out over the pavement (measured: -6.9 m at the ARP, +2.3 m
-          at the RWY 12 end) because it is bare-earth data and the published
-          airport elevation is the top of the landing surface. Draping the
-          runway on the DEM would therefore fight JSBSim's flat field.
-        */}
-        <TilesPlugin plugin={TileFlatteningPlugin} />
-        <TerrainTuning onReady={onReady} />
+        <RunwayFlattening airport={airport} frame={frame} />
+        <TerrainTuning onReady={onReady} provider={resolvedProvider} />
       </TilesRenderer>
     </group>
   );
 }
 
 /**
+ * Clamps Terrarium `displacementMap` / `HEIGHT_GRID` elevation texels inside the
+ * active runway footprint (plus a 25 m cosine-feathered shoulder) to at most
+ * `fieldElevationM - 0.15 m` so bare-earth DEM bumps (such as KPAO +2.0 m or
+ * EGHI +11.2 m) never protrude through flat runway asphalt.
+ *
+ * Note on `TileFlatteningPlugin`: TerrariumMeshPlugin stores vertex positions at
+ * height 0 on the ellipsoid and applies elevation in the GPU `displacementMap`
+ * shader + `sampleGrid()` raycaster, so modifying `geometry.attributes.position`
+ * via `TileFlatteningPlugin` leaves GPU displacement unflattened; clamping the
+ * float displacement grid directly updates both rendering and `TilesGroup.raycast()`.
+ */
+function RunwayFlattening({ airport, frame }) {
+  const tiles = useContext(TilesRendererContext);
+  const patchedTilesRef = useRef(new WeakMap());
+
+  const rwySpec = useMemo(() => {
+    try {
+      const g = computeRunwayGeometry(airport, originFor(airport));
+      const flatMslM = (airport.fieldElevationFt ?? 0) * 0.3048 + RUNWAY_FLATTEN_OFFSET_M;
+      return {
+        cx: g.centerEnu.x,
+        cz: g.centerEnu.z,
+        sinH: Math.sin(g.headingRad),
+        cosH: Math.cos(g.headingRad),
+        halfW: Math.max(g.widthM / 2 + 55, RUNWAY_PAD_SHOULDER_M),
+        halfL: g.lengthM / 2 + RUNWAY_PAD_END_M,
+        flatMslM,
+      };
+    } catch {
+      return null;
+    }
+  }, [airport]);
+
+  useFrame(() => {
+    if (!tiles || !frame || !rwySpec) return;
+
+    const toScene = new THREE.Matrix4();
+    const p00 = new THREE.Vector3();
+    const p10 = new THREE.Vector3();
+    const p01 = new THREE.Vector3();
+    const p11 = new THREE.Vector3();
+
+    const maxHalfW = rwySpec.halfW + RUNWAY_FEATHER_M;
+    const maxHalfL = rwySpec.halfL + RUNWAY_FEATHER_M;
+
+    tiles.visibleTiles?.forEach((tile) => {
+      const scene = tile.engineData?.scene;
+      if (!scene) return;
+      scene.traverse((mesh) => {
+        if (!mesh.isMesh || !mesh.visible) return;
+        const disp = mesh.material?.displacementMap;
+        const data = disp?.image?.data;
+        const pw = disp?.image?.width;
+        const ph = disp?.image?.height;
+        const pos = mesh.geometry?.attributes?.position;
+        const uv = mesh.geometry?.attributes?.uv;
+        if (!data || !pw || !ph || !pos || !uv || pos.count < 1089) return;
+
+        // Track version so neighbor border copies can still re-clamp safely once
+        if (patchedTilesRef.current.get(mesh) === disp.version) return;
+
+        // `mesh` sits in tiles.group (ECEF) at `mesh.matrix` (`_sphere.center`).
+        // Multiplying `frame * mesh.matrix` maps local vertex coords directly
+        // into Scene ENU (`mesh.matrixWorld` already includes `frame`).
+        mesh.updateMatrix();
+        toScene.multiplyMatrices(frame, mesh.matrix);
+
+        const i00 = 0;
+        const i10 = 32;
+        const i01 = 32 * 33;
+        const i11 = 32 * 33 + 32;
+
+        p00.fromBufferAttribute(pos, i00).applyMatrix4(toScene);
+        p10.fromBufferAttribute(pos, i10).applyMatrix4(toScene);
+        p01.fromBufferAttribute(pos, i01).applyMatrix4(toScene);
+        p11.fromBufferAttribute(pos, i11).applyMatrix4(toScene);
+
+        // Quick runway-local AABB overlap rejection across tile corners
+        let minAl = Infinity;
+        let maxAl = -Infinity;
+        let minAc = Infinity;
+        let maxAc = -Infinity;
+        for (const p of [p00, p10, p01, p11]) {
+          const dx = p.x - rwySpec.cx;
+          const dz = p.z - rwySpec.cz;
+          const al = dx * rwySpec.sinH - dz * rwySpec.cosH;
+          const ac = dx * rwySpec.cosH + dz * rwySpec.sinH;
+          if (al < minAl) minAl = al;
+          if (al > maxAl) maxAl = al;
+          if (ac < minAc) minAc = ac;
+          if (ac > maxAc) maxAc = ac;
+        }
+        if (maxAl < -maxHalfL || minAl > maxHalfL || maxAc < -maxHalfW || minAc > maxHalfW) {
+          patchedTilesRef.current.set(mesh, disp.version);
+          return;
+        }
+
+        const tu00 = uv.getX(i00);
+        const tv00 = uv.getY(i00);
+        const dTu = uv.getX(i10) - tu00;
+        const dTv = uv.getY(i01) - tv00;
+        if (Math.abs(dTu) < 1e-6 || Math.abs(dTv) < 1e-6) return;
+
+        // Restrict loop to texels overlapping this tile subview + 1px border
+        const sMin = -0.02;
+        const sMax = 1.02;
+        const uA = tu00 + dTu * sMin;
+        const uB = tu00 + dTu * sMax;
+        const vA = tv00 + dTv * sMin;
+        const vB = tv00 + dTv * sMax;
+        const pxStart = Math.max(0, Math.floor(Math.min(uA, uB) * pw) - 1);
+        const pxEnd = Math.min(pw - 1, Math.ceil(Math.max(uA, uB) * pw) + 1);
+        const pyStart = Math.max(0, Math.floor(Math.min(vA, vB) * ph) - 1);
+        const pyEnd = Math.min(ph - 1, Math.ceil(Math.max(vA, vB) * ph) + 1);
+
+        let dirty = false;
+        for (let py = pyStart; py <= pyEnd; py++) {
+          const r = (((py + 0.5) / ph) - tv00) / dTv;
+          if (r < -0.03 || r > 1.03) continue;
+          const w0 = 1 - r;
+          const w1 = r;
+          const leftX = p00.x * w0 + p01.x * w1;
+          const leftZ = p00.z * w0 + p01.z * w1;
+          const rightX = p10.x * w0 + p11.x * w1;
+          const rightZ = p10.z * w0 + p11.z * w1;
+
+          for (let px = pxStart; px <= pxEnd; px++) {
+            const s = (((px + 0.5) / pw) - tu00) / dTu;
+            if (s < -0.03 || s > 1.03) continue;
+            const ex = leftX + (rightX - leftX) * s;
+            const ez = leftZ + (rightZ - leftZ) * s;
+            const dx = ex - rwySpec.cx;
+            const dz = ez - rwySpec.cz;
+            const al = dx * rwySpec.sinH - dz * rwySpec.cosH;
+            const ac = dx * rwySpec.cosH + dz * rwySpec.sinH;
+
+            const dAc = Math.max(0, Math.abs(ac) - rwySpec.halfW);
+            const dAl = Math.max(0, Math.abs(al) - rwySpec.halfL);
+            const distOut = Math.hypot(dAc, dAl);
+            if (distOut >= RUNWAY_FEATHER_M) continue;
+
+            const idx = py * pw + px;
+            const rawM = data[idx];
+            if (!(rawM > rwySpec.flatMslM)) continue;
+
+            const alpha = distOut === 0
+              ? 1
+              : 0.5 * (1 + Math.cos((Math.PI * distOut) / RUNWAY_FEATHER_M));
+            const nextM = rawM * (1 - alpha) + rwySpec.flatMslM * alpha;
+            if (nextM < rawM - 1e-4) {
+              data[idx] = nextM;
+              dirty = true;
+            }
+          }
+        }
+
+        if (dirty) {
+          disp.needsUpdate = true;
+          if (mesh.material?.bumpMap && mesh.material.bumpMap !== disp) {
+            mesh.material.bumpMap.needsUpdate = true;
+          }
+        }
+        patchedTilesRef.current.set(mesh, disp.version);
+      });
+    });
+  });
+
+  return null;
+}
+
+/**
  * Applies camera/LOD settings and reports load progress once the tiles
  * renderer context exists.
  */
-function TerrainTuning({ onReady }) {
+function TerrainTuning({ onReady, provider }) {
   const { camera } = useThree();
   const tiles = useContext(TilesRendererContext);
   const reported = useRef(false);
@@ -208,6 +386,7 @@ function TerrainTuning({ onReady }) {
     tiles.addEventListener('load-error', onLoadError);
 
     if (import.meta.env.DEV) {
+      window.__terrainTilesGroup = tiles.group;
       window.__terrainStats = () => {
         let terrainMeshes = 0;
         let visibleTerrainMeshes = 0;
@@ -229,6 +408,15 @@ function TerrainTuning({ onReady }) {
           terrainMeshes,
           visibleTerrainMeshes,
           texturedTerrainMeshes,
+          imageryProvider: provider
+            ? {
+              id: provider.id,
+              label: provider.label,
+              license: provider.license,
+              attribution: provider.attribution,
+              approxResolutionM: provider.approxResolutionM,
+            }
+            : null,
         };
       };
     }
@@ -236,9 +424,12 @@ function TerrainTuning({ onReady }) {
     return () => {
       tiles.removeEventListener('load-model', onLoadModel);
       tiles.removeEventListener('load-error', onLoadError);
-      if (import.meta.env.DEV) delete window.__terrainStats;
+      if (import.meta.env.DEV) {
+        delete window.__terrainStats;
+        delete window.__terrainTilesGroup;
+      }
     };
-  }, [tiles]);
+  }, [tiles, provider]);
 
   useFrame(() => {
     camera.updateMatrixWorld();

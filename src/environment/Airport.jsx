@@ -6,9 +6,9 @@
  * NAIP imagery are Phase 4 and will replace Terrain.jsx without touching
  * anything else, because nothing depends on its internals.
  */
-import { useMemo } from 'react';
-import { DEFAULT_AIRPORT } from './airports.js';
-import { Suspense } from 'react';
+import { useMemo, Suspense } from 'react';
+import { DEFAULT_AIRPORT, originFor } from './airports.js';
+import { computeRunwayGeometry } from './runwayGeometry.js';
 import { Terrain, DistantHaze } from './Terrain.jsx';
 import { RealTerrain } from './RealTerrain.jsx';
 import { useSimStore } from '../store/useSimStore.js';
@@ -57,12 +57,17 @@ function RunwayMarkings({ length, width }) {
   );
 }
 
-export function Airport({ airport = DEFAULT_AIRPORT }) {
+export function Airport({ airport = DEFAULT_AIRPORT, origin = null }) {
   const useRealTerrain = useSimStore((s) => s.useRealTerrain);
-  const { runway } = airport;
-  // The runway is modelled along local Z and rotated to its true heading, so
-  // the aircraft's JSBSim heading and the drawn runway agree.
-  const headingRad = (runway.headingDeg * Math.PI) / 180;
+  const resolvedOrigin = useMemo(() => origin ?? originFor(airport), [airport, origin]);
+  const rwyGeom = useMemo(
+    () => computeRunwayGeometry(airport, resolvedOrigin),
+    [airport, resolvedOrigin],
+  );
+  const rwyMetrics = useMemo(
+    () => ({ lengthM: rwyGeom.lengthM, widthM: rwyGeom.widthM }),
+    [rwyGeom.lengthM, rwyGeom.widthM],
+  );
 
   return (
     <group>
@@ -105,13 +110,18 @@ export function Airport({ airport = DEFAULT_AIRPORT }) {
         </>
       )}
 
-      <group rotation={[0, -headingRad, 0]}>
+      {/* Phase D: Runway centred at endpoint midpoint in local ENU and oriented
+          along the true endpoint vector (le at +lengthM/2, he at -lengthM/2). */}
+      <group
+        position={[rwyGeom.centerEnu.x, 0, rwyGeom.centerEnu.z]}
+        rotation={[0, -rwyGeom.headingRad, 0]}
+      >
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
-          <planeGeometry args={[runway.widthM, runway.lengthM]} />
+          <planeGeometry args={[rwyGeom.widthM, rwyGeom.lengthM]} />
           <meshStandardMaterial color={ASPHALT} roughness={0.95} />
         </mesh>
-        <RunwayMarkings length={runway.lengthM} width={runway.widthM} />
-        <AirportStructures runway={runway} realTerrain={useRealTerrain} />
+        <RunwayMarkings length={rwyGeom.lengthM} width={rwyGeom.widthM} />
+        <AirportStructures runway={rwyMetrics} realTerrain={useRealTerrain} />
 
       </group>
     </group>

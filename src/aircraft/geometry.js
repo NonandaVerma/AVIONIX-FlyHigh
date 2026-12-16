@@ -4,7 +4,7 @@
  * WHY THIS FILE EXISTS: the visual aircraft must sit on the ground exactly when
  * JSBSim says its wheels are on the ground. Guessing the offsets put the model
  * through the runway. These numbers are measured from the running FDM
- * (experiments/jsbsim-poc/probe-gear.mjs), not estimated.
+ * (scripts/fdm-test/probe-gear.mjs), not estimated.
  *
  * ── Frames ──
  * JSBSim structural frame (inches): X aft+, Y right+, Z up+, from the datum.

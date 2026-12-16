@@ -3,8 +3,9 @@
  *
  * Strictly READ-ONLY on telemetry and controls: it observes the real aircraft
  * state via `T` and `simulation.controls`, tracks flight progression along the
- * KHAF pattern, and produces instant prioritized HUD key cues telling the pilot
- * what control input is needed next. It never actuates controls itself.
+ * active airport's visual pattern, and produces instant prioritized HUD key
+ * cues telling the pilot what control input is needed next. It never actuates
+ * controls itself.
  *
  * Threshold provenance:
  *   - Rotation (56–60 kt), initial climb (73–75 kt), flap retraction airspeeds
@@ -12,10 +13,9 @@
  *     from Cessna 172S Nav III POH / verified JSBSim c172s FDM flight performance.
  *   - Stall warning & master bus thresholds read directly from JSBSim telemetry
  *     (`T.STALL_WARN`, `T.BUS_VOLTS >= 22`, `T.ENGINE_RUNNING`, `T.ON_GROUND`).
- *   - Pattern leg target altitude (850 ft MSL ≈ 780 ft AGL at KHAF, field elev
- *     21.3 m / 70 ft), 3.2° visual glidepath slope, and ±18°/±25° bank/pitch
- *     coaching guardrails are flight-training heuristics derived from the
- *     verified Playwright KHAF pattern flight.
+ *   - Pattern leg target altitude (+800 ft AGL relative to field elevation), 3.2°
+ *     visual glidepath slope, and ±18°/±25° bank/pitch coaching guardrails are
+ *     flight-training heuristics derived from the verified Playwright pattern.
  */
 import { T } from '../simulation/telemetry.js';
 import {
@@ -27,7 +27,8 @@ import {
   wrap360,
 } from '../navigation/geo.js';
 import { navigation } from '../navigation/navigationState.js';
-import { buildKhafPatternRoute } from './patternRoute.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
+import { buildPatternRoute } from './patternRoute.js';
 
 const M_TO_FT = 3.280839895;
 const MS_TO_KT = 1.943844492;
@@ -84,8 +85,19 @@ function snapTelemetry(t) {
   };
 }
 
-export function createInstructorEngine() {
-  const route = buildKhafPatternRoute();
+export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
+  const route = buildPatternRoute(airport);
+  const icao = route.airport?.icao ?? 'AIRPORT';
+  const rwyIdent = route.runwayIdent ?? 'RWY';
+  const rwyHdgLabel = Number.isFinite(route.runwayHeadingDeg)
+    ? `${Math.round(route.runwayHeadingDeg).toString().padStart(3, '0')}°`
+    : '---°';
+  const patternAltMslFt = route.patternAltMslFt ?? 850;
+  const stageLabels = {
+    ...STAGE_LABELS,
+    PATTERN: `${icao} Traffic Pattern`,
+    APPROACH: `Final Approach RWY ${rwyIdent}`,
+  };
   let stage = INSTRUCTOR_STAGE.COLD_DARK;
   let wpIndex = 0;
   let taxiStartPos = null;
@@ -122,8 +134,8 @@ export function createInstructorEngine() {
     reachedShutdown = false;
     if (!s.onGround) {
       hasAirborne = true;
-      wpIndex = s.altMslFt >= 800 ? 1 : 0;
-      stage = s.altMslFt >= 800 ? INSTRUCTOR_STAGE.PATTERN : INSTRUCTOR_STAGE.CLIMB;
+      wpIndex = s.altAglFt >= 730 ? 1 : 0;
+      stage = s.altAglFt >= 730 ? INSTRUCTOR_STAGE.PATTERN : INSTRUCTOR_STAGE.CLIMB;
     } else if (!s.engineRunning) {
       hasAirborne = false;
       wpIndex = 0;
@@ -358,7 +370,7 @@ export function createInstructorEngine() {
       taxiBrakePhase = false;
       return {
         calloutId: 'TAXI_BEGIN',
-        headline: 'Taxi Forward on RWY 12',
+        headline: `Taxi Forward on RWY ${rwyIdent}`,
         keyBadge: 'TAP ↑ (~25%)',
         targetInfo: 'Taxi 4–8 kt',
         priority: 'milestone',
@@ -408,7 +420,7 @@ export function createInstructorEngine() {
           calloutId: hdgErr < 0 ? 'TAXI_RUD_L' : 'TAXI_RUD_R',
           headline: 'Keep Centerline',
           keyBadge: hdgErr < 0 ? 'TAP Q' : 'TAP E',
-          targetInfo: `HDG ${Math.round(s.headingDeg)}° / 137°`,
+          targetInfo: `HDG ${Math.round(s.headingDeg)}° / ${rwyHdgLabel}`,
           priority: 'cue',
         };
       }
@@ -447,7 +459,7 @@ export function createInstructorEngine() {
           calloutId: 'CLIMB_AIRBORNE',
           headline: 'Airborne — Climb Straight Ahead',
           keyBadge: 'TRIM R / F',
-          targetInfo: 'Climb 850 ft',
+          targetInfo: `Climb ${patternAltMslFt} ft MSL`,
           priority: 'milestone',
           chime: true,
         };
@@ -477,7 +489,7 @@ export function createInstructorEngine() {
           calloutId: hdgErr < 0 ? 'TO_RUD_L' : 'TO_RUD_R',
           headline: 'Correct Takeoff Track',
           keyBadge: hdgErr < 0 ? 'TAP Q' : 'TAP E',
-          targetInfo: `HDG ${Math.round(s.headingDeg)}° / 137°`,
+          targetInfo: `HDG ${Math.round(s.headingDeg)}° / ${rwyHdgLabel}`,
           priority: 'cue',
         };
       }
@@ -509,13 +521,13 @@ export function createInstructorEngine() {
         };
       }
 
-      if (s.altMslFt >= 820 && wpIndex >= 1) {
+      if (s.altAglFt >= 750 && wpIndex >= 1) {
         setStage(INSTRUCTOR_STAGE.PATTERN);
         return {
           calloutId: 'PATTERN_LEVEL',
           headline: 'Level Off at Pattern Altitude',
           keyBadge: 'TAP F + ↓ 75%',
-          targetInfo: 'Cruise 850–900 ft',
+          targetInfo: `Cruise ${patternAltMslFt} ft MSL (${route.patternAltAglFt} ft AGL)`,
           priority: 'milestone',
           chime: true,
         };
@@ -547,9 +559,9 @@ export function createInstructorEngine() {
       }
       return {
         calloutId: 'CLIMB_HOLD',
-        headline: `Climbing to 850 ft (${Math.round(s.altMslFt)} ft)`,
+        headline: `Climbing to ${patternAltMslFt} ft (${Math.round(s.altMslFt)} ft)`,
         keyBadge: 'TRIM R / F',
-        targetInfo: `${Math.round(s.altMslFt)} / 850 ft · ${Math.round(s.iasKt)} kt`,
+        targetInfo: `${Math.round(s.altMslFt)} / ${patternAltMslFt} ft · ${Math.round(s.iasKt)} kt`,
         priority: 'cue',
       };
     }
@@ -576,9 +588,9 @@ export function createInstructorEngine() {
         setStage(INSTRUCTOR_STAGE.APPROACH);
         return {
           calloutId: 'APP_ENTRY',
-          headline: 'Starting Final Approach RWY 12',
+          headline: `Starting Final Approach RWY ${rwyIdent}`,
           keyBadge: '↓ (40%) + G',
-          targetInfo: '65–74 kt · RWY 137°',
+          targetInfo: `65–74 kt · RWY ${rwyHdgLabel}`,
           priority: 'milestone',
           chime: true,
         };
@@ -600,7 +612,7 @@ export function createInstructorEngine() {
         };
       }
 
-      const targetAlt = wp.targetAltFt ?? 880;
+      const targetAlt = wp.targetAltFt ?? patternAltMslFt;
       const altErr = targetAlt - s.altMslFt;
       if (altErr > 85) {
         return {
@@ -694,7 +706,7 @@ export function createInstructorEngine() {
         const right = bankErr > 0;
         return {
           calloutId: right ? 'APP_BANK_R' : 'APP_BANK_L',
-          headline: `Align Runway 12 (${Math.round(hdgTarget)}°)`,
+          headline: `Align Runway ${rwyIdent} (${Math.round(hdgTarget)}°)`,
           keyBadge: right ? 'TAP D' : 'TAP A',
           targetInfo: `XTE ${Math.round(rel.crossM)} m`,
           priority: 'cue',
@@ -721,7 +733,7 @@ export function createInstructorEngine() {
       }
 
       const distToTh = Math.max(0, -rel.alongM);
-      const fieldElevFt = (route.airport.elevationM ?? 21.3) * M_TO_FT;
+      const fieldElevFt = route.fieldElevFt ?? ((route.airport.elevationM ?? 0) * M_TO_FT);
       const targetAltMsl = fieldElevFt + distToTh * Math.tan((3.2 * Math.PI) / 180);
       const altErr = s.altMslFt - targetAltMsl;
       if (altErr > 90) {
@@ -744,7 +756,7 @@ export function createInstructorEngine() {
       }
       return {
         calloutId: 'APP_ON_GLIDE',
-        headline: 'On Glidepath — RWY 12',
+        headline: `On Glidepath — RWY ${rwyIdent}`,
         keyBadge: '65–72 KT',
         targetInfo: `${Math.round(s.altAglFt)} ft AGL · ${(distToTh / 1000).toFixed(1)} km`,
         priority: 'cue',
@@ -837,10 +849,26 @@ export function createInstructorEngine() {
     syncFromState,
     evaluate(t, c) {
       if (!t || !c) return null;
+      if (!route.supported) {
+        return {
+          calloutId: 'PATTERN_UNSUPPORTED',
+          headline: route.reason,
+          keyBadge: 'GUIDANCE OFF',
+          targetInfo: 'No usable runway circuit',
+          priority: 'cue',
+          chime: false,
+          stage: 'UNSUPPORTED',
+          stageChanged: false,
+          stageLabel: `${icao} Pattern Unavailable`,
+          wpIndex: 0,
+          totalWaypoints: 0,
+          activeWaypoint: '—',
+        };
+      }
       const s = snapTelemetry(t);
       const prevStage = stage;
       const out = evaluateGuidance(s, c, false);
-      const stageLabel = STAGE_LABELS[stage] ?? stage;
+      const stageLabel = stageLabels[stage] ?? stage;
       return {
         ...out,
         stage,
@@ -848,7 +876,7 @@ export function createInstructorEngine() {
         stageLabel,
         wpIndex,
         totalWaypoints: route.waypoints.length,
-        activeWaypoint: route.waypoints[wpIndex]?.ident ?? 'RWY12',
+        activeWaypoint: route.waypoints[wpIndex]?.ident ?? `RWY${rwyIdent}`,
       };
     },
   };

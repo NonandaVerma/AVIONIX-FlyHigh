@@ -602,3 +602,16 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
    SIGMET from something this simulator inferred. */
 .inst-wx-deriv { font-size: 8px; color: var(--dim); opacity: .8; }
 .inst-wx-nodata { font-size: 10px; color: #e08f8f; line-height: 1.35; }
+
+/* Observation banner. Empty (and therefore invisible) whenever a real METAR
+   is applied — it costs the pilot nothing on the happy path and is impossible
+   to miss when the observation pipeline is down. */
+.wx-obs:empty { display: none; }
+.wx-obs {
+  margin-top: 6px; padding: 4px 6px; border-radius: 3px;
+  font-size: 9px; line-height: 1.35; letter-spacing: .02em;
+  color: #f0b37f; background: #3a2810; border: 1px solid #7e522d;
+}
+/* An unreachable provider is a fault, not a quiet day — colour it as one. */
+.wx-obs-unreachable { color: #ffb4b4; background: #3a1414; border-color: #6e2f2f; }
+.wx-obs-no_model    { color: #ffb4b4; background: #3a1414; border-color: #6e2f2f; }

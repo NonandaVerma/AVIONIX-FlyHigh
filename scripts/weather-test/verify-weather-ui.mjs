@@ -56,7 +56,7 @@ async function restoreWeather() {
 
 try {
   console.log(`=== WEATHER UI & INSTRUCTOR VERIFICATION ===\n${server.url}\n`);
-  await page.goto(server.url, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${server.url}?direct=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('.pill')?.textContent?.trim() === 'ready',
     null, { timeout: 90000 });
   await page.waitForFunction(() => window.__weather?.snapshot != null, null, { timeout: 45000 });
@@ -94,6 +94,55 @@ try {
   const fbCat = (await page.textContent('.wx-cat'))?.trim();
   check('fallback data is labelled as a fallback, not as weather',
     /FALLBACK/i.test(fbSource) && /NO DATA/i.test(fbCat), `"${fbCat}" / "${fbSource}"`);
+  await restoreWeather();
+
+  /*
+    ── 4b. The observation banner ──
+
+    The single most important line in the panel when it is not empty. Without a
+    METAR the cloud base falls back to the model's coarse vertical profile and
+    every value loses its observational anchor — a user comparing this panel
+    against the real KHAF METAR could not tell why they disagreed, because
+    nothing said the observation pipeline was down.
+  */
+  const liveObs = await page.evaluate(() => {
+    const o = window.__weather.snapshot?.observation;
+    return o ? { applied: o.applied, code: o.code } : null;
+  });
+  const bannerNow = (await page.textContent('.wx-obs').catch(() => '') ?? '').trim();
+  check('the observation banner matches the engine state',
+    liveObs?.applied ? bannerNow === '' : bannerNow.length > 0,
+    liveObs?.applied
+      ? 'observation applied, banner correctly hidden'
+      : `no observation (${liveObs?.code}), banner reads: ${bannerNow.slice(0, 80)}`);
+
+  // Force each failure mode and confirm the banner states it.
+  for (const [code, label] of [
+    ['UNREACHABLE', 'provider down'],
+    ['TOO_FAR', 'nearest station out of range'],
+    ['NO_STATION', 'nothing reporting nearby'],
+  ]) {
+    await forceWeather({
+      'observation.applied': false,
+      'observation.code': code,
+      'observation.label': label,
+      'observation.detail': 'forced by the test',
+    });
+    await page.waitForTimeout(250);
+    const text = (await page.textContent('.wx-obs')).trim();
+    const cls = await page.getAttribute('.wx-obs', 'class');
+    check(`a ${code} observation failure is stated in the panel`,
+      /MODEL ONLY/.test(text) && text.includes(label) && text.includes('forced by the test')
+      && cls.includes(code.toLowerCase()),
+      text.slice(0, 90));
+  }
+
+  // And it must disappear again the moment a real observation returns.
+  await forceWeather({ 'observation.applied': true, 'observation.code': 'APPLIED' });
+  await page.waitForTimeout(250);
+  check('the banner clears when an observation IS applied',
+    (await page.textContent('.wx-obs')).trim() === '',
+    'no warning is shown on the happy path');
   await restoreWeather();
 
   // ── 5. Instructor advisories ──

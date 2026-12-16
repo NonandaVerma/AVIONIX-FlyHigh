@@ -14,8 +14,8 @@
 import { chromium } from 'playwright-core';
 import { KHAF } from '../src/environment/airports.js';
 
-const SIM_URL = 'http://localhost:5173/'
-  + (process.env.AIRCRAFT ? `?aircraft=${process.env.AIRCRAFT}` : '');
+const SIM_URL = 'http://localhost:5173/?direct=1'
+  + (process.env.AIRCRAFT ? `&aircraft=${process.env.AIRCRAFT}` : '');
 
 const b = await chromium.launch({ channel: 'chrome', headless: true });
 const p = await b.newPage({ viewport: { width: 1500, height: 860 } });

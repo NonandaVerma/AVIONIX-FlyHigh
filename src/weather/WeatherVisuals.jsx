@@ -40,10 +40,11 @@ const ease = (current, target, dt, tau = 1.5) =>
  * small fluctuations do not churn the tree.
  */
 function discreteSignature(t) {
+  const renderBase = t.cloudRenderBaseMslM ?? t.cloudBaseMslM;
   return [
     t.cloudLayers,
     Math.round((t.cloudOpacity ?? 0) * 10),
-    t.cloudBaseMslM == null ? 'x' : Math.round(t.cloudBaseMslM / 150),
+    renderBase == null ? 'x' : Math.round(renderBase / 150),
     Math.round((t.turbidity ?? 0) * 2),
     Math.round((t.rayleigh ?? 0) * 50),
     Math.round((t.mieCoefficient ?? 0) * 1000),
@@ -271,7 +272,7 @@ export function WeatherVisuals({ originAltM = 0 }) {
       <CloudDecks
         layers={discrete.cloudLayers}
         opacity={discrete.cloudOpacity}
-        baseMslM={discrete.cloudBaseMslM}
+        baseMslM={discrete.cloudRenderBaseMslM ?? discrete.cloudBaseMslM}
         originAltM={originAltM}
       />
 

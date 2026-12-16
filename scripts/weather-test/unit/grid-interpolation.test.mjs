@@ -17,6 +17,7 @@ import {
 } from '../../../src/weather/weatherTimeManager.js';
 import {
   profileAtTime, sampleProfile, evaluate, standardAtmosphereFallback, lclHeightM,
+  cloudBaseFromLevels, SIGNIFICANT_COVER_THRESHOLD,
 } from '../../../src/weather/weatherInterpolator.js';
 import { windFromToVector, vectorToWindFrom } from '../../../src/weather/windField.js';
 import { QUALITY } from '../../../src/weather/constants.js';
@@ -461,7 +462,63 @@ test('the fallback is the standard atmosphere, dead calm, and labelled FALLBACK 
   near(f.isaDeviationK, 0, 1e-9, 'by definition the fallback has zero ISA deviation');
 });
 
-test('the modelled cloud base comes from the temperature/dew-point spread', () => {
+test('the model cloud base is the lowest level carrying significant cloud', () => {
+  const levels = [
+    { altM: 188, cloudCover: 0.10 },
+    { altM: 846, cloudCover: 0.90 },
+    { altM: 1560, cloudCover: 0.95 },
+  ];
+  const base = cloudBaseFromLevels(levels);
+  assert.equal(base.altM, 846, 'the 10% layer is not a ceiling; the 90% one is');
+  assert.equal(base.cover, 0.90);
+  assert.equal(base.resolutionM, 846 - 188,
+    'the bracket width is reported, so the caller cannot imply a sharper base than the model resolved');
+});
+
+test('an unordered or partly-null level set is still handled correctly', () => {
+  const base = cloudBaseFromLevels([
+    { altM: 1560, cloudCover: 0.95 },
+    null,
+    { altM: 188, cloudCover: null },   // model published no cover here
+    { altM: 846, cloudCover: 0.70 },
+  ]);
+  assert.equal(base.altM, 846, 'levels are sorted by height and null covers skipped');
+  assert.equal(base.resolutionM, null,
+    'with no usable level beneath it, the bracket width is unknown rather than invented');
+});
+
+test('no cloud base is reported when nothing reaches the threshold', () => {
+  assert.equal(cloudBaseFromLevels([
+    { altM: 188, cloudCover: 0.05 }, { altM: 846, cloudCover: 0.24 },
+  ]), null, 'thin wisps at a level are not a cloud layer');
+  assert.equal(cloudBaseFromLevels([{ altM: 188, cloudCover: null }]), null,
+    'a model that publishes no per-level cover yields null, not a guess');
+  assert.equal(cloudBaseFromLevels([]), null);
+  assert.equal(cloudBaseFromLevels(null), null);
+  assert.ok(SIGNIFICANT_COVER_THRESHOLD > 0 && SIGNIFICANT_COVER_THRESHOLD <= 1);
+  // Deliberately BELOW the 5/8 BKN figure: per-level model cloud fraction and
+  // a METAR's sky-dome coverage are different quantities on different scales.
+  assert.ok(SIGNIFICANT_COVER_THRESHOLD < 0.625,
+    'using the BKN threshold here would report a clear sky on an overcast day');
+});
+
+/**
+ * REGRESSION. The surface-parcel LCL used to supply the cloud base and was
+ * wrong by ~3x in a marine layer: measured at KHAF on 2026-12-14 it produced a
+ * 428 ft ceiling against an observed 1,300 ft, which also dragged the flight
+ * category from MVFR to LIFR. The rule is retained as a diagnostic ONLY.
+ */
+test('a saturated surface no longer drags the cloud base to the ground', () => {
+  // T == Td: the real KHAF observation on 2026-12-15 (12/12), where the true
+  // base was 1,100 ft. The old rule would have put cloud at zero feet.
+  assert.equal(lclHeightM(285.15, 285.15), 0, 'the LCL rule still says ground level...');
+  const base = cloudBaseFromLevels([
+    { altM: 188, cloudCover: 0.0 }, { altM: 846, cloudCover: 0.85 },
+  ]);
+  assert.equal(base.altM, 846, '...but the cloud base now comes from where the MODEL put its cloud');
+});
+
+test('the LCL remains available as a diagnostic, and is no longer the cloud base', () => {
   near(lclHeightM(293.15, 293.15), 0, 1e-9, 'saturated air has its cloud base on the ground');
   near(lclHeightM(293.15, 283.15), 1250, 1e-9, 'a 10 K spread puts the base at ~1250 m (125 m per K)');
   assert.equal(lclHeightM(null, 283.15), null, 'missing inputs produce null, not a number');

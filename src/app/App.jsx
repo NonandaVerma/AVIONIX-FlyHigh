@@ -4,7 +4,7 @@
  * Owns: the simulation lifecycle, the R3F canvas, the HUD overlay.
  * Does NOT own: any aircraft state. That lives in the worker.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Stats } from '@react-three/drei';
 import * as THREE from 'three';
@@ -13,6 +13,8 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
 import { useSimStore } from '../store/useSimStore.js';
 import { DEFAULT_AIRPORT, originFor, startPositionFor } from '../environment/airports.js';
+import { getAirport } from '../environment/airportCatalogue.js';
+import { AirportSelectionScreen } from './AirportSelectionScreen.jsx';
 import { Airport } from '../environment/Airport.jsx';
 import { Aircraft } from '../aircraft/Aircraft.jsx';
 import { CameraRig } from '../camera/CameraRig.jsx';
@@ -33,8 +35,9 @@ import { useAircraftAudio } from '../audio/useAircraftAudio.js';
 import { startWeather, stopWeather } from '../weather/weatherRuntime.js';
 import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 
-const AIRPORT = DEFAULT_AIRPORT;
-const ORIGIN = originFor(AIRPORT);
+// Phase D: Selected airport record drives origin, terrain frame, endpoint-anchored
+// runway geometry, and runway-aligned JSBSim spawn. Falls back to DEFAULT_AIRPORT (KHAF)
+// only when no explicit selection exists (e.g., dev-only `?direct=1` workflow).
 
 /**
  * Drives the simulation's per-frame work from inside the R3F loop:
@@ -119,7 +122,11 @@ function CockpitHints() {
   );
 }
 
-export default function App() {
+function SimulatorSession({ selectedAirport }) {
+  const airport = selectedAirport ?? DEFAULT_AIRPORT;
+  const origin = useMemo(() => originFor(airport), [airport]);
+  const spawnPosition = useMemo(() => startPositionFor(airport), [airport]);
+
   const status = useSimStore((s) => s.status);
   const error = useSimStore((s) => s.error);
   const setStatus = useSimStore((s) => s.setStatus);
@@ -160,15 +167,19 @@ export default function App() {
       }
     });
 
-    simulation.start(startPositionFor(AIRPORT));
+    simulation.start(spawnPosition);
     // The weather engine reads the FDM's own telemetry for position and feeds
     // environmental properties back in. It starts immediately and simply
     // produces nothing until the FDM reports ready.
-    startWeather({ runwayHeadingDeg: AIRPORT.runway.headingDeg });
+    startWeather({ runwayHeadingDeg: spawnPosition.runwayHeadingDeg, airport });
     // Debug handle for the automated flight tests and the browser console.
-    if (import.meta.env.DEV) window.__sim = simulation;
+    if (import.meta.env.DEV) {
+      window.__sim = simulation;
+      window.__selectedAirport = airport;
+      window.__spawnPosition = spawnPosition;
+    }
     return () => { off(); stopWeather(); simulation.dispose(); };
-  }, [setStatus, setFlag]);
+  }, [airport, spawnPosition, setStatus, setFlag]);
 
   const onPose = (position, quaternion) => {
     poseRef.current.position.copy(position);
@@ -191,14 +202,14 @@ export default function App() {
         */}
         <fog attach="fog" args={['#aac4d8', 3000, 26000]} />
         <SimulationDriver />
-        <Airport airport={AIRPORT} />
-        <Aircraft origin={ORIGIN} onPose={onPose} interiorView={cameraMode === 'cockpit'} />
+        <Airport airport={airport} origin={origin} />
+        <Aircraft origin={origin} onPose={onPose} interiorView={cameraMode === 'cockpit'} />
         <CockpitRig poseRef={poseRef} />
         <CameraRig poseRef={poseRef} />
         {showDebug && <Stats className="r3f-stats" />}
         <ShadowPolicy cameraMode={cameraMode} />
         {import.meta.env.DEV && <RenderStats />}
-        {import.meta.env.DEV && <FlightTestBridge />}
+        {import.meta.env.DEV && <FlightTestBridge origin={origin} />}
       </Canvas>
 
       <div className={`hud${showPanels ? '' : ' hidden'}`}>
@@ -206,7 +217,7 @@ export default function App() {
             FPS counter — see `.titlebar` in styles.css. */}
         <header className={`titlebar${showDebug ? ' has-fps' : ''}`}>
           <strong>Cessna 172S</strong>
-          <span className="dim">{AIRPORT.icao} · {AIRPORT.name} · RWY {AIRPORT.runway.designator}</span>
+          <span className="dim">{airport.icao} · {airport.name} · RWY {airport.runway.designator}</span>
           <span className={`pill ${status}`}>{status}</span>
         </header>
 
@@ -233,7 +244,7 @@ export default function App() {
         <div className="right-rail">
           <ControlStrip onStartEngine={runStartSequence} onStopEngine={shutdownEngine} />
           <KeyboardPanel />
-          <InstructorPanel onGuidanceChange={setInstructorGuidance} />
+          <InstructorPanel airport={airport} onGuidanceChange={setInstructorGuidance} />
         </div>
 
         {cameraMode !== 'cockpit' && showInstruments && <InstrumentPanel />}
@@ -253,4 +264,25 @@ export default function App() {
       )}
     </div>
   );
+}
+
+export default function App() {
+  const selectedAirportIcao = useSimStore((s) => s.selectedAirportIcao);
+  const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
+  const selectAirport = useSimStore((s) => s.selectAirport);
+  const confirmAirport = useSimStore((s) => s.confirmAirport);
+
+  const confirmedAirport = confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null;
+
+  if (!confirmedAirport) {
+    return (
+      <AirportSelectionScreen
+        selectedIcao={selectedAirportIcao}
+        onSelectAirport={selectAirport}
+        onConfirm={() => confirmAirport()}
+      />
+    );
+  }
+
+  return <SimulatorSession selectedAirport={confirmedAirport} />;
 }

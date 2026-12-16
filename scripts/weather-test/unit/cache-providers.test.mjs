@@ -15,6 +15,7 @@ import {
 } from '../../../src/weather/providers/openMeteoProvider.js';
 import {
   normaliseMetar, parseVisibilitySm, pointInPolygon, COVER_FRACTION,
+  AWC_BASE, METAR_ID_TIMEOUT_MS, METAR_BBOX_TIMEOUT_MS, fetchMetarById, fetchMetarsNear,
 } from '../../../src/weather/providers/aviationWeatherProvider.js';
 import { createWeatherAdvisor, THRESHOLDS } from '../../../src/weather/weatherAdvisor.js';
 import {
@@ -25,8 +26,12 @@ import {
   flightCategory, icingAssessment, shearAssessment, convectiveAssessment,
   runwayWindAssessment, DERIVATION, SEVERITY,
 } from '../../../src/weather/weatherHazards.js';
-import { severityIndexFor } from '../../../src/weather/weatherEngine.js';
-import { QUALITY, worstQuality } from '../../../src/weather/constants.js';
+import {
+  WeatherEngine, severityIndexFor, formatMetarUnreachableDetail,
+} from '../../../src/weather/weatherEngine.js';
+import {
+  QUALITY, worstQuality, DEPARTURE_METAR_RADIUS_M, METAR_MAX_AGE_MS,
+} from '../../../src/weather/constants.js';
 import { vectorToWindFrom } from '../../../src/weather/windField.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol,
@@ -103,6 +108,28 @@ test('repeated failures back off instead of hammering a dead provider', async ()
   now += 6000; // past the first 5 s backoff step
   await cache.get('k', fail, 1000);
   assert.equal(calls, 2, 'after the backoff expires it tries again');
+});
+
+/**
+ * REGRESSION. While backing off, the cache used to report the single word
+ * "backoff" and discard the original failure. The weather panel then told a
+ * user "Aviation weather unreachable — backoff", which says we gave up but
+ * not why — useless at exactly the moment they are trying to diagnose a dead
+ * provider.
+ */
+test('a suppressed retry still reports WHY the provider failed', async () => {
+  let now = 1000;
+  const cache = new WeatherCache({ now: () => now });
+  const fail = async () => { throw new Error('404 from /wx'); };
+
+  const first = await cache.get('k', fail, 1000);
+  assert.match(first.error, /404 from \/wx/, 'the first failure reports itself');
+
+  const suppressed = await cache.get('k', fail, 1000);
+  assert.match(suppressed.error, /404 from \/wx/,
+    'and so does the request that never left, because the reason is remembered');
+  assert.match(suppressed.error, /retrying in \d+ s/, 'together with when it will try again');
+  assert.match(suppressed.error, /failure\(s\)/, 'and how many times it has failed');
 });
 
 test('stale data eventually expires completely rather than being served forever', async () => {
@@ -544,4 +571,258 @@ test('mixHex blends two colours and clamps outside [0,1]', () => {
   assert.equal(mixHex('#000000', '#ffffff', 1), '#ffffff');
   assert.equal(mixHex('#000000', '#ffffff', 0.5), '#808080');
   assert.equal(mixHex('#000000', '#ffffff', 5), '#ffffff', 'out-of-range t is clamped');
+});
+
+test('high cloud cover with unknown ceiling/base still renders cloud decks without fabricating a reported base', () => {
+  const t = visualTargets({
+    fallback: false,
+    quality: QUALITY.FORECAST,
+    position: { altMslM: 25, altAglM: 1, trackDeg: 137 },
+    conditions: {
+      groundElevationM: 20,
+      cloud: { total: 0.78, low: 0.78, mid: 0.1, high: 0, baseMslM: null, ceilingMslM: null },
+      visibilityM: 12000,
+      rh: 80,
+      precipMm: 0,
+      surfaceTempK: 286,
+    },
+  });
+  assert.ok(t.cloudLayers > 0, `expected cloudLayers > 0 when total cover is 78%, got ${t.cloudLayers}`);
+  assert.equal(t.cloudLayers, 3);
+  assert.equal(t.cloudBaseMslM, null, 'reported cloudBaseMslM must remain null (no LCL fabrication)');
+  assert.ok(Number.isFinite(t.cloudRenderBaseMslM) && t.cloudRenderBaseMslM > 200,
+    `expected fallback visual render altitude above ground, got ${t.cloudRenderBaseMslM}`);
+
+  const clear = visualTargets({
+    fallback: false,
+    quality: QUALITY.FORECAST,
+    position: { altMslM: 25, altAglM: 1 },
+    conditions: {
+      groundElevationM: 20,
+      cloud: { total: 0.03, low: 0.03, mid: 0, high: 0, baseMslM: null, ceilingMslM: null },
+      visibilityM: 20000,
+      rh: 50,
+      precipMm: 0,
+      surfaceTempK: 288,
+    },
+  });
+  assert.equal(clear.cloudLayers, 0, 'sky stays clear when total cover < 8%');
+  assert.equal(clear.cloudRenderBaseMslM, null);
+});
+
+test('permissive visual level height draws clouds without lowering SIGNIFICANT_COVER_THRESHOLD', () => {
+  const t = visualTargets({
+    fallback: false,
+    quality: QUALITY.FORECAST,
+    position: { altMslM: 50, altAglM: 10 },
+    conditions: {
+      groundElevationM: 40,
+      cloud: { total: 0.65, low: 0.65, mid: 0, high: 0, baseMslM: null, visualBaseMslM: 1450, ceilingMslM: null },
+      visibilityM: 15000,
+      rh: 75,
+      precipMm: 0,
+      surfaceTempK: 287,
+    },
+  });
+  assert.equal(t.cloudBaseMslM, null);
+  assert.equal(t.cloudRenderBaseMslM, 1450);
+  assert.equal(t.cloudLayers, 2);
+});
+
+// ── METAR resilience: ids= vs bbox, timeouts, /wx proxy & extension errors ──
+
+test('AWC_BASE uses /wx and fetchMetarById issues light ids=<ICAO> query with shorter timeout than bbox', async () => {
+  assert.equal(AWC_BASE, '/wx');
+  assert.ok(METAR_ID_TIMEOUT_MS < METAR_BBOX_TIMEOUT_MS,
+    `ids timeout (${METAR_ID_TIMEOUT_MS}ms) should be shorter than bbox timeout (${METAR_BBOX_TIMEOUT_MS}ms)`);
+
+  const seenUrls = [];
+  const sample = [{ icaoId: 'EGHI', lat: 50.9503, lon: -1.3568, elev: 13, obsTime: 1767268800, wspd: 8, wdir: 210 }];
+  const fetchImpl = async (url) => {
+    seenUrls.push(url);
+    return { ok: true, status: 200, text: async () => JSON.stringify(sample) };
+  };
+
+  const byId = await fetchMetarById('EGHI', { latDeg: 50.95, lonDeg: -1.36, fetchImpl, nowMs: 1767268800000 });
+  assert.equal(seenUrls[0], '/wx/metar?ids=EGHI&format=json');
+  assert.equal(byId.length, 1);
+  assert.equal(byId[0].icao, 'EGHI');
+
+  await fetchMetarsNear(50.95, -1.36, { fetchImpl, nowMs: 1767268800000 });
+  assert.match(seenUrls[1], /^\/wx\/metar\?bbox=.*&format=json&hours=2$/);
+});
+
+test('engine queries ids=<ICAO> near active airport, switches to bbox >25 km or when ids= lacks a fresh station', async () => {
+  const nowMs = 1767268800000;
+  const freshObsSec = Math.floor((nowMs - 600000) / 1000);
+  const staleObsSec = Math.floor((nowMs - METAR_MAX_AGE_MS - 3600000) / 1000);
+  const idCalls = [];
+  const bboxCalls = [];
+
+  const grid = {
+    lastError: null,
+    async ensure() {},
+    resolve() {
+      return {
+        corners: [{
+          weight: 1,
+          ageMs: 0,
+          column: {
+            timesMs: [nowMs - 1800000, nowMs + 1800000],
+            quality: QUALITY.FORECAST,
+            surface: Array(2).fill({
+              tempK: 288, dewPointK: 280, pressureMslPa: 101325, rh: 70,
+              wind: { u: 2, v: 1 }, gustMs: 4, cloud: { total: 0.2, low: 0.2, mid: 0, high: 0 },
+              visibilityM: 16000, precipMm: 0, capeJkg: 0,
+            }),
+            levels: [{ hPa: 1000, series: Array(2).fill({ altM: 100, tempK: 288, wind: { u: 2, v: 1 }, rh: 70, cloudCover: 0.2 }) }],
+          },
+        }],
+      };
+    },
+  };
+
+  const khaf = { icao: 'KHAF', latDeg: 37.5134, lonDeg: -122.501 };
+  const engine = new WeatherEngine({
+    now: () => nowMs,
+    grid,
+    activeAirport: khaf,
+    fetchMetarByIdImpl: async (icao) => {
+      idCalls.push(icao);
+      if (icao === 'KHAF') {
+        return [normaliseMetar({ icaoId: 'KHAF', lat: 37.5134, lon: -122.501, elev: 20, obsTime: freshObsSec, altim: 1018 }, nowMs)];
+      }
+      // KPAO overnight case: station report is too old -> must fall back cleanly to bbox
+      return [normaliseMetar({ icaoId: 'KPAO', lat: 37.4611, lon: -122.115, elev: 2, obsTime: staleObsSec, altim: 1017 }, nowMs)];
+    },
+    fetchMetarsImpl: async (lat, lon) => {
+      bboxCalls.push([lat, lon]);
+      return [normaliseMetar({ icaoId: 'KSQL', lat: 37.5131, lon: -122.2508, elev: 2, obsTime: freshObsSec, altim: 1019 }, nowMs)];
+    },
+    fetchAdvisoriesImpl: async () => [],
+  });
+
+  // 1. At departure airport -> uses lightweight ids=KHAF, zero bbox calls
+  const nearSnap = await engine.tick({ latDeg: 37.5134, lonDeg: -122.501, altMslM: 22, altAglM: 2, simTimeSec: 0 });
+  assert.equal(nearSnap.metar?.icao, 'KHAF');
+  assert.equal(engine.lastMetarQueryMode, 'ids');
+  assert.deepEqual(idCalls, ['KHAF']);
+  assert.equal(bboxCalls.length, 0);
+
+  // 2. Beyond DEPARTURE_METAR_RADIUS_M (25 km) -> switches over to bbox query
+  assert.equal(DEPARTURE_METAR_RADIUS_M, 25000);
+  const farSnap = await engine.tick({ latDeg: 37.78, lonDeg: -122.40, altMslM: 500, altAglM: 500, simTimeSec: 1 });
+  assert.equal(engine.lastMetarQueryMode, 'bbox');
+  assert.equal(bboxCalls.length, 1);
+  assert.equal(farSnap.metar?.icao, 'KSQL');
+
+  // 3. Departure station returns only a stale report -> falls back to nearby fresh station via bbox
+  engine.setActiveAirport({ icao: 'KPAO', latDeg: 37.4611, lonDeg: -122.115 });
+  const staleFallbackSnap = await engine.tick({ latDeg: 37.4611, lonDeg: -122.115, altMslM: 4, altAglM: 2, simTimeSec: 2 });
+  assert.equal(idCalls.at(-1), 'KPAO');
+  assert.equal(engine.lastMetarQueryMode, 'bbox');
+  assert.equal(staleFallbackSnap.metar?.icao, 'KSQL');
+});
+
+test('cold-start transient timeout retries once without poisoning backoff, while persistent failure still surfaces UNREACHABLE', async () => {
+  let nowMs = 1767268800000;
+  const obsSec = Math.floor((nowMs - 300000) / 1000);
+  let attempts = 0;
+
+  const grid = {
+    lastError: null,
+    async ensure() {},
+    resolve() {
+      return {
+        corners: [{
+          weight: 1, ageMs: 0,
+          column: {
+            timesMs: [nowMs - 1800000, nowMs + 1800000], quality: QUALITY.FORECAST,
+            surface: Array(2).fill({
+              tempK: 288, dewPointK: 280, pressureMslPa: 101325, rh: 70,
+              wind: { u: 2, v: 1 }, gustMs: 4, cloud: { total: 0.2, low: 0.2, mid: 0, high: 0 },
+              visibilityM: 16000, precipMm: 0, capeJkg: 0,
+            }),
+            levels: [{ hPa: 1000, series: Array(2).fill({ altM: 100, tempK: 288, wind: { u: 2, v: 1 }, rh: 70, cloudCover: 0.2 }) }],
+          },
+        }],
+      };
+    },
+  };
+
+  // Single cold timeout recovers cleanly on warm retry -> APPLIED, 0 cache failures
+  const recovering = new WeatherEngine({
+    now: () => nowMs,
+    grid,
+    activeAirport: { icao: 'KHAF', latDeg: 37.5134, lonDeg: -122.501 },
+    fetchMetarByIdImpl: async () => {
+      attempts++;
+      if (attempts === 1) throw new Error('AWC request failed: timeout after 12000 ms');
+      return [normaliseMetar({ icaoId: 'KHAF', lat: 37.5134, lon: -122.501, elev: 20, obsTime: obsSec, altim: 1018 }, nowMs)];
+    },
+    fetchMetarsImpl: async () => [],
+    fetchAdvisoriesImpl: async () => [],
+  });
+  const okSnap = await recovering.tick({ latDeg: 37.5134, lonDeg: -122.501, altMslM: 22, altAglM: 2, simTimeSec: 0 });
+  assert.equal(attempts, 2);
+  assert.equal(okSnap.observation.applied, true);
+  assert.equal(recovering.cache.stats.failures, 0);
+
+  // Genuine block (HTTP 403) must fail immediately with 0 retry loops and show UNREACHABLE
+  let blockedCalls = 0;
+  const blocked = new WeatherEngine({
+    now: () => nowMs,
+    grid,
+    activeAirport: { icao: 'KHAF', latDeg: 37.5134, lonDeg: -122.501 },
+    fetchMetarByIdImpl: async () => {
+      blockedCalls++;
+      throw new Error('AWC HTTP 403 (blocked-before-upstream) for /metar?ids=KHAF&format=json');
+    },
+    fetchMetarsImpl: async () => { throw new Error('bbox should not run on error'); },
+    fetchAdvisoriesImpl: async () => [],
+  });
+  const failSnap = await blocked.tick({ latDeg: 37.5134, lonDeg: -122.501, altMslM: 22, altAglM: 2, simTimeSec: 0 });
+  assert.equal(blockedCalls, 1, 'HTTP 403 fails immediately without double-requesting');
+  assert.equal(failSnap.observation.applied, false);
+  assert.equal(failSnap.observation.code, 'UNREACHABLE');
+  assert.match(failSnap.observation.detail, /browser extension/i);
+});
+
+test('UNREACHABLE diagnostics distinguish extension interception from NOAA 403 firewall, 429 rate limit, and missing /wx proxy', async () => {
+  assert.match(
+    formatMetarUnreachableDetail('AWC HTTP 403 (blocked-before-upstream) for /metar?ids=KHAF&format=json'),
+    /browser extension \(ad-blocker, privacy or security tool\).*flying on model data/i,
+  );
+  assert.match(
+    formatMetarUnreachableDetail('AWC request failed: Failed to fetch'),
+    /browser extension \(ad-blocker, privacy or security tool\)/i,
+  );
+  assert.match(
+    formatMetarUnreachableDetail('AWC HTTP 403 (upstream) for /metar?ids=KHAF&format=json'),
+    /NOAA blocked the request at their firewall.*NOT a rate limit/i,
+  );
+  assert.match(
+    formatMetarUnreachableDetail('AWC HTTP 429 for /metar?ids=KHAF&format=json'),
+    /NOAA rate limit \(100 requests\/minute\) exceeded/i,
+  );
+  assert.match(
+    formatMetarUnreachableDetail('AWC returned a non-JSON body'),
+    /\/wx returned something that is not JSON/i,
+  );
+
+  // Provider distinguishes synthetic browser-blocked 403 (no upstream headers) vs upstream NOAA 403
+  await assert.rejects(
+    () => fetchMetarById('KHAF', {
+      fetchImpl: async () => ({ ok: false, status: 403, headers: new Headers(), text: async () => '' }),
+    }),
+    /HTTP 403 \(blocked-before-upstream\)/,
+  );
+  await assert.rejects(
+    () => fetchMetarById('KHAF', {
+      fetchImpl: async () => ({
+        ok: false, status: 403, headers: new Headers({ server: 'Apache' }), text: async () => 'Access Denied',
+      }),
+    }),
+    /HTTP 403 \(upstream\)/,
+  );
 });

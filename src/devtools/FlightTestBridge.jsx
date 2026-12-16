@@ -36,13 +36,13 @@ const STORE_CONTROL_KEYS = new Set([
   'gear',
 ]);
 
-export function FlightTestBridge() {
+export function FlightTestBridge({ origin: originProp = null }) {
   const { scene } = useThree();
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
 
-    const origin = originFor(DEFAULT_AIRPORT);
+    const origin = originProp || originFor(DEFAULT_AIRPORT);
     const state = {
       active: false,
       owner: 'autonomous-pilot',
@@ -319,7 +319,7 @@ export function FlightTestBridge() {
       releaseOwnedAxes({ neutralise: false });
       delete window.__flightTestBridge;
     };
-  }, [scene]);
+  }, [scene, originProp]);
 
   return null;
 }

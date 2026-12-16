@@ -4,9 +4,9 @@
  * ── TRANSPORT ──
  * aviationweather.gov sends no `Access-Control-Allow-Origin`, so a browser
  * cannot call it directly. Everything here goes through the **same-origin**
- * path `/api/awc/...`, which `vite.config.js` proxies to
- * `https://aviationweather.gov/api/data/...`. That is a documented requirement,
- * not an incidental detail:
+ * path `/wx/...`, which `vite.config.js` proxies to
+ * `https://aviationweather.gov/api/data/...`. (Renamed from `/api/awc` so
+ * ad-blockers/privacy tools are less likely to trigger `/api/` heuristics.)
  *
  *   KNOWN LIMITATION — the proxy exists in `vite dev` and `vite preview`.
  *   A static production deploy with no server would lose METAR/TAF/SIGMET and
@@ -30,14 +30,18 @@ import { distanceMeters } from '../../navigation/geo.js';
 import { C_TO_K, QUALITY, SM_TO_M, FT_TO_M } from '../constants.js';
 import { windFromToVector } from '../windField.js';
 
-/** Same-origin proxy prefix. See vite.config.js `server.proxy`. */
-export const AWC_BASE = '/api/awc';
+/** Same-origin proxy prefix. See vite.config.js `server.proxy` & `preview.proxy`. */
+export const AWC_BASE = '/wx';
 
 export const AWC_ATTRIBUTION = 'METAR / TAF / SIGMET: NOAA Aviation Weather Center (public domain)';
 
+export const METAR_ID_TIMEOUT_MS = 12000;
+export const METAR_BBOX_TIMEOUT_MS = 20000;
+export const SIGMET_TIMEOUT_MS = 20000;
+
 const KT_TO_MS = 0.514444;
 
-async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
@@ -51,7 +55,22 @@ async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 10000 }
   } finally {
     clearTimeout(timer);
   }
-  if (!res.ok) throw new Error(`AWC HTTP ${res.status} for ${path}`);
+  if (!res.ok) {
+    if (res.status === 403) {
+      const hasUpstreamHeader = Boolean(
+        res.headers?.get?.('server')
+        || res.headers?.get?.('via')
+        || res.headers?.get?.('x-cache')
+        || res.headers?.get?.('cf-ray')
+        || /json/i.test(res.headers?.get?.('content-type') ?? ''),
+      );
+      const errBody = await res.text?.().catch(() => '') ?? '';
+      const hasUpstreamBody = /aviationweather|cloudfront|akamai|access denied|waf/i.test(errBody);
+      const origin = hasUpstreamHeader || hasUpstreamBody ? 'upstream' : 'blocked-before-upstream';
+      throw new Error(`AWC HTTP 403 (${origin}) for ${path}`);
+    }
+    throw new Error(`AWC HTTP ${res.status} for ${path}`);
+  }
   const text = await res.text();
   if (!text.trim()) return [];
   let body;
@@ -184,9 +203,58 @@ export function normaliseMetar(raw, nowMs = Date.now()) {
  * arbitrary point, not at an airport — "which stations are near me" is the
  * actual question, and asking the server is cheaper and more correct than
  * shipping a station database to the browser.
+ *
+ * ── WHY THE BOX IS 0.6 deg AND NOT 1.0 ──
+ * The engine only ever USES a station within METAR_MAX_DISTANCE_M (50 km,
+ * ~0.45 deg of latitude). A 1.0 deg box therefore asked for roughly four
+ * times the area we can act on: measured at KHAF it returned 113 stations and
+ * ~36-49 kB per request, every one of them beyond 50 km discarded on arrival.
+ *
+ * NOAA's API guidance is explicit — "please keep requests limited in scope
+ * and frequency" — and they document HTTP 403 as a firewall block from
+ * automated filtering. Asking for four times what we can use is exactly the
+ * kind of request that invites it. 0.6 deg still covers the full 50 km
+ * radius with margin at any latitude the box-widening below supports.
  */
+function normaliseMetarRows(rows, { latDeg = null, lonDeg = null, nowMs = Date.now() } = {}) {
+  const out = [];
+  const seen = new Set();
+  const hasRef = Number.isFinite(latDeg) && Number.isFinite(lonDeg);
+  for (const r of rows) {
+    const m = normaliseMetar(r, nowMs);
+    if (!m || m.latDeg == null || m.lonDeg == null) continue;
+    // The feed can carry several observations per station; keep the newest.
+    const prev = seen.has(m.icao) ? out.find((x) => x.icao === m.icao) : null;
+    if (prev) {
+      if ((m.observedAtMs ?? 0) > (prev.observedAtMs ?? 0)) Object.assign(prev, m);
+      continue;
+    }
+    seen.add(m.icao);
+    if (hasRef) m.distanceM = distanceMeters({ latDeg, lonDeg }, m);
+    out.push(m);
+  }
+  if (hasRef) out.sort((a, b) => a.distanceM - b.distanceM);
+  return out;
+}
+
+/**
+ * Fetch the current METAR for a known station ICAO (~350–440 bytes instead of ~14 KB bbox).
+ * Used while operating near the active airport before falling back to bbox.
+ */
+export async function fetchMetarById(icao, {
+  latDeg = null, lonDeg = null, fetchImpl, timeoutMs = METAR_ID_TIMEOUT_MS, nowMs = Date.now(),
+} = {}) {
+  const clean = String(icao ?? '').trim().toUpperCase();
+  if (!clean) return [];
+  const rows = await awcJson(
+    `/metar?ids=${encodeURIComponent(clean)}&format=json`,
+    { fetchImpl, timeoutMs },
+  );
+  return normaliseMetarRows(rows, { latDeg, lonDeg, nowMs });
+}
+
 export async function fetchMetarsNear(latDeg, lonDeg, {
-  radiusDeg = 1.0, fetchImpl, timeoutMs, nowMs = Date.now(), hours = 2,
+  radiusDeg = 0.6, fetchImpl, timeoutMs = METAR_BBOX_TIMEOUT_MS, nowMs = Date.now(), hours = 2,
 } = {}) {
   const lat0 = Math.max(-90, latDeg - radiusDeg);
   const lat1 = Math.min(90, latDeg + radiusDeg);
@@ -202,23 +270,7 @@ export async function fetchMetarsNear(latDeg, lonDeg, {
     { fetchImpl, timeoutMs },
   );
 
-  const out = [];
-  const seen = new Set();
-  for (const r of rows) {
-    const m = normaliseMetar(r, nowMs);
-    if (!m || m.latDeg == null || m.lonDeg == null) continue;
-    // The feed can carry several observations per station; keep the newest.
-    const prev = seen.has(m.icao) ? out.find((x) => x.icao === m.icao) : null;
-    if (prev) {
-      if ((m.observedAtMs ?? 0) > (prev.observedAtMs ?? 0)) Object.assign(prev, m);
-      continue;
-    }
-    seen.add(m.icao);
-    m.distanceM = distanceMeters({ latDeg, lonDeg }, m);
-    out.push(m);
-  }
-  out.sort((a, b) => a.distanceM - b.distanceM);
-  return out;
+  return normaliseMetarRows(rows, { latDeg, lonDeg, nowMs });
 }
 
 /** TAFs for specific station ids. Forecast, not observation — tagged as such. */
@@ -266,7 +318,7 @@ export async function fetchTafs(icaoIds, { fetchImpl, timeoutMs } = {}) {
  * list means "no US advisory service here", NOT "no hazards" — a distinction
  * the hazard engine is careful to preserve.
  */
-export async function fetchAirSigmets({ fetchImpl, timeoutMs, nowMs = Date.now() } = {}) {
+export async function fetchAirSigmets({ fetchImpl, timeoutMs = SIGMET_TIMEOUT_MS, nowMs = Date.now() } = {}) {
   const rows = await awcJson('/airsigmet?format=json', { fetchImpl, timeoutMs });
   return rows.filter(Boolean).map((r) => ({
     kind: String(r.airSigmetType ?? 'SIGMET').toUpperCase(),

@@ -59,6 +59,50 @@ export const NM_TO_M = 1852;
  * can never present a model estimate as an observation. Ordered weakest-first
  * so `worstQuality()` is a simple index comparison.
  */
+/**
+ * Why a real observation is or is not being used.
+ *
+ * This exists because "no METAR" was previously indistinguishable from "METAR
+ * applied" anywhere in the UI: the engine returned `null` for six different
+ * reasons and the panel simply omitted a line. A user comparing the simulator
+ * against the real KHAF METAR saw a cloud ceiling of 428 ft against an
+ * observed 1,300 ft and had no way to tell that the observation pipeline was
+ * dead — the number was tagged `SIM`, which was true but far too quiet.
+ *
+ * A missing observation is the single most important thing this panel can
+ * say, because it is exactly when the remaining values are least trustworthy.
+ */
+export const OBSERVATION = {
+  /** A real METAR was fetched and blended in. */
+  APPLIED: 'APPLIED',
+  /** The provider could not be reached at all (commonly: no proxy). */
+  UNREACHABLE: 'UNREACHABLE',
+  /** Provider answered, but reported no stations in this region. */
+  NO_STATION: 'NO_STATION',
+  /** Stations exist but all lie beyond the documented radius. */
+  TOO_FAR: 'TOO_FAR',
+  /** The nearest station's newest report is too old to apply. */
+  TOO_OLD: 'TOO_OLD',
+  /** Simulation time is not "now", so a current observation does not apply. */
+  NOT_NOW: 'NOT_NOW',
+  /** Aviation weather is switched off for this session. */
+  DISABLED: 'DISABLED',
+  /** The grid itself fell back, so nothing was attempted. */
+  NO_MODEL: 'NO_MODEL',
+};
+
+/** Short human text for each status. Kept beside the codes so they cannot drift. */
+export const OBSERVATION_LABELS = {
+  [OBSERVATION.APPLIED]: 'Observation applied',
+  [OBSERVATION.UNREACHABLE]: 'Aviation weather unreachable',
+  [OBSERVATION.NO_STATION]: 'No reporting station in this region',
+  [OBSERVATION.TOO_FAR]: 'Nearest station too far away',
+  [OBSERVATION.TOO_OLD]: 'Nearest report too old',
+  [OBSERVATION.NOT_NOW]: 'Observations do not apply to this simulation time',
+  [OBSERVATION.DISABLED]: 'Aviation weather disabled',
+  [OBSERVATION.NO_MODEL]: 'No model data to correct',
+};
+
 export const QUALITY = {
   /** No data at all; a documented default was substituted. */
   FALLBACK: 'FALLBACK',
@@ -143,6 +187,13 @@ export const EXPIRE_AFTER_MS = 12 * 60 * 60 * 1000; // 12 h
 export const METAR_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 h
 /** Furthest a METAR station may be from the aircraft and still be used. */
 export const METAR_MAX_DISTANCE_M = 50000;         // 50 km
+/**
+ * Within this distance of the active departure airport, fetch its station
+ * METAR directly via `ids=<ICAO>` (~350–440 B) instead of an area bbox (~14 KB).
+ * Beyond this distance (or if the station lacks a valid fresh report), fall
+ * back to the area bbox query covering METAR_MAX_DISTANCE_M.
+ */
+export const DEPARTURE_METAR_RADIUS_M = 25000;     // 25 km (~13.5 NM)
 
 /** Weather-engine evaluation period. NEVER tie this to a render frame. */
 export const ENGINE_TICK_MS = 1000;

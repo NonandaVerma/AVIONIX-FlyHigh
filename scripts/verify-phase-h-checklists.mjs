@@ -13,7 +13,7 @@
  * Run:  node scripts/verify-phase-h-checklists.mjs
  */
 import { chromium } from 'playwright-core';
-const BASE_URL = 'http://localhost:5173/';
+const BASE_URL = 'http://localhost:5173/?direct=1';
 
 const results = [];
 const check = (name, ok, detail = '') => {

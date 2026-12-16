@@ -306,7 +306,7 @@ function snapshot() {
   // Shaft power is the clean discriminator: it is -1.5 hp while motoring
   // (the engine is a drag) and about +11.5 hp once it is actually firing.
   // JSBSim's own propulsion/engine[0]/running flag is not updated for this
-  // model, so it cannot be used. Measured in experiments/jsbsim-poc/magneto-test.mjs.
+  // model, so it cannot be used. Measured in scripts/fdm-test/magneto-test.mjs.
   // JSBSim's own Running flag. NOT power-hp and NOT rpm: while the starter
   // cranks, the engine is being turned by the motor and already shows ~2.3 hp
   // and a few hundred RPM without having fired. Measured on c172p: set-running

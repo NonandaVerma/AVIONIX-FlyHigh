@@ -37,10 +37,22 @@ export const CLEAR_DAY = {
   cloudCover: 0.25,
   cloudOpacity: 0.55,
   cloudBaseMslM: 915,
+  cloudRenderBaseMslM: 915,
   cloudLayers: 1,
   rainRate: 0,
   snowRate: 0,
 };
+
+/**
+ * Fallback AGL heights (metres) used ONLY for 3D billboard placement when total
+ * cloud cover is visible (>= 8%) but neither METAR nor model pressure levels
+ * resolve a base altitude. Explicitly a rendering approximation, NEVER a ceiling.
+ */
+export const VISUAL_CLOUD_FALLBACK_AGL_M = Object.freeze({
+  LOW: 900,
+  MID: 2800,
+  HIGH: 5500,
+});
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -101,9 +113,44 @@ export function overcastFactor({ cloudCover, cloudBaseMslM, cloudTopMslM, altMsl
  * Returns null when nothing is known — the caller then draws no deck rather
  * than inventing one.
  */
+/**
+ * Reported cloud base / ceiling above sea level, metres.
+ * Returns null when nothing confident is known — never invented from LCL.
+ */
 export function cloudBaseMsl(conditions) {
   if (!conditions) return null;
   return conditions.cloud?.ceilingMslM ?? conditions.cloud?.baseMslM ?? null;
+}
+
+/**
+ * Visual-only deck altitude (MSL, metres) for rendering cloud billboards.
+ * Reporting a ceiling requires confidence (`cloudBaseMsl`); drawing a cloud
+ * deck does not. Falls back through permissive model level cover and then a
+ * documented band-based AGL approximation so high cloud cover never renders an
+ * empty blue sky.
+ */
+export function visualCloudRenderBaseMsl(conditions, snapshot = null) {
+  const strictBase = cloudBaseMsl(conditions);
+  if (strictBase != null) return strictBase;
+  const approxLevel = conditions?.cloud?.visualBaseMslM;
+  if (Number.isFinite(approxLevel)) return approxLevel;
+
+  const groundM = Number.isFinite(conditions?.groundElevationM)
+    ? conditions.groundElevationM
+    : (Number.isFinite(snapshot?.position?.altMslM) && Number.isFinite(snapshot?.position?.altAglM)
+      ? snapshot.position.altMslM - snapshot.position.altAglM
+      : 0);
+  const low = conditions?.cloud?.low ?? 0;
+  const mid = conditions?.cloud?.mid ?? 0;
+  const high = conditions?.cloud?.high ?? 0;
+  const bandAglM = low >= 0.08
+    ? VISUAL_CLOUD_FALLBACK_AGL_M.LOW
+    : mid >= 0.08
+      ? VISUAL_CLOUD_FALLBACK_AGL_M.MID
+      : high >= 0.08
+        ? VISUAL_CLOUD_FALLBACK_AGL_M.HIGH
+        : VISUAL_CLOUD_FALLBACK_AGL_M.LOW;
+  return groundM + bandAglM;
 }
 
 /**
@@ -122,6 +169,7 @@ export function visualTargets(snapshot) {
   const baseMslM = cloudBaseMsl(c);
   const cover = clamp(c.cloud?.total ?? 0, 0, 1);
   const lowCover = clamp(c.cloud?.low ?? cover, 0, 1);
+  const renderBaseMslM = cover < 0.08 ? null : visualCloudRenderBaseMsl(c, snapshot);
 
   const oc = overcastFactor({
     cloudCover: cover,
@@ -180,10 +228,12 @@ export function visualTargets(snapshot) {
     fillIntensity: lerp(CLEAR_DAY.fillIntensity, 0.30, oc),
 
     cloudCover: cover,
-    cloudOpacity: clamp(lerp(0.35, 0.92, lowCover), 0, 1),
+    cloudOpacity: clamp(lerp(0.35, 0.92, Math.max(lowCover, cover * 0.65)), 0, 1),
     cloudBaseMslM: baseMslM,
+    /** Rendering-only deck altitude (MSLm). Differs from `cloudBaseMslM` when ceiling/base is unknown. */
+    cloudRenderBaseMslM: renderBaseMslM,
     /** 0 = draw nothing, 1-3 decks of billboards. */
-    cloudLayers: cover < 0.08 || baseMslM == null ? 0 : cover < 0.4 ? 1 : cover < 0.75 ? 2 : 3,
+    cloudLayers: cover < 0.08 ? 0 : cover < 0.4 ? 1 : cover < 0.75 ? 2 : 3,
 
     rainRate: frozen ? 0 : clamp(precip / 4, 0, 1),
     snowRate: frozen ? clamp(precip / 4, 0, 1) : 0,

@@ -3,10 +3,10 @@
  *
  * ── What makes this a map and not a picture ──
  * Every position on it is computed from the aircraft's ACTUAL geodetic
- * coordinates in telemetry against real published airport data
- * (`src/environment/airports.js`, from OurAirports, CC0). The runway is drawn
- * from its published end coordinates, so its length, width and 137° true
- * heading on the map are the real ones — not a rectangle placed to look right.
+ * coordinates in telemetry against published airport data from the active
+ * catalogue record (`src/environment/airportCatalogue.js`, OurAirports CC0).
+ * The runway is drawn from its published end coordinates, so its length, width
+ * and true heading on the map match the active airfield.
  *
  * Nothing here is animated independently of the simulation. Fly a circuit and
  * the aeroplane moves round the map because the aeroplane moved.
@@ -22,7 +22,8 @@
  * curvature is far below one pixel, and it keeps the maths legible.
  */
 import { T } from '../simulation/telemetry.js';
-import { KHAF } from '../environment/airports.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
+import { getAirport } from '../environment/airportCatalogue.js';
 import { msToKt, radToDeg, wrap360 } from '../utils/units.js';
 import { navigation, activeGuidance, NAV_DB } from '../navigation/navigationState.js';
 
@@ -52,6 +53,16 @@ function toLocalMetres(lat, lon, refLat, refLon) {
   return { east, north };
 }
 
+function resolveActiveAirport(airportOrIcao) {
+  if (typeof airportOrIcao === 'string') {
+    return getAirport(airportOrIcao) ?? DEFAULT_AIRPORT;
+  }
+  if (airportOrIcao && typeof airportOrIcao.latDeg === 'number' && typeof airportOrIcao.lonDeg === 'number') {
+    return airportOrIcao;
+  }
+  return DEFAULT_AIRPORT;
+}
+
 /**
  * Draw the moving map.
  *
@@ -59,8 +70,11 @@ function toLocalMetres(lat, lon, refLat, refLon) {
  * @param x,y,w,h  the region of the MFD to fill
  * @param t        telemetry
  * @param rangeNm  selected range, the radius from own-ship to the outer ring
+ * @param airport  active departure airport catalogue record (defaults to DEFAULT_AIRPORT)
  */
-export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
+export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5, airport = DEFAULT_AIRPORT) {
+  const activeAirport = resolveActiveAirport(airport);
+  const runway = activeAirport.runways?.[0] ?? activeAirport.runway ?? null;
   const lat = radToDeg(t[T.LAT]);
   const lon = radToDeg(t[T.LON]);
   const headingDeg = wrap360(radToDeg(t[T.HEADING]));
@@ -108,12 +122,13 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
   };
 
   /* ── the runway, from its published end coordinates ── */
-  {
-    const { le, he } = KHAF.runway.ends;
+  if (runway?.ends?.le?.latDeg != null && runway?.ends?.he?.latDeg != null) {
+    const { le, he } = runway.ends;
     const [x1, y1] = place(le.latDeg, le.lonDeg);
     const [x2, y2] = place(he.latDeg, he.lonDeg);
     // Real width, so the runway is to scale rather than a fixed-width line.
-    const widthPx = Math.max(1.5, KHAF.runway.widthM * scale);
+    const rwWidthM = Number.isFinite(runway.widthM) ? runway.widthM : ((runway.widthFt ?? 75) * 0.3048);
+    const widthPx = Math.max(1.5, rwWidthM * scale);
     ctx.strokeStyle = RUNWAY;
     ctx.lineWidth = widthPx;
     ctx.lineCap = 'butt';
@@ -122,7 +137,7 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
     ctx.lineTo(x2, y2);
     ctx.stroke();
 
-    // Extended centreline from the 12 threshold, the way an approach is flown.
+    // Extended centreline from the lower-numbered runway threshold.
     ctx.setLineDash([6, 6]);
     ctx.strokeStyle = 'rgba(216,221,226,0.45)';
     ctx.lineWidth = 1;
@@ -138,10 +153,10 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
 
   /* ── nearby airports from the navigation database ──
      Drawn before the route so route lines sit on top. Only those inside the
-     selected range are considered, so a 1 NM range does not iterate 128
+     selected range are considered, so a 1 NM range does not iterate 488
      airports to draw none of them. */
   for (const ap of NAV_DB.airports) {
-    if (ap.ident === KHAF.icao) continue;
+    if (ap.ident === activeAirport.icao) continue;
     const { east, north } = toLocalMetres(ap.latDeg, ap.lonDeg, lat, lon);
     if (Math.hypot(east, north) > rangeM * 1.3) continue;
     const [px, py] = place(ap.latDeg, ap.lonDeg);
@@ -204,7 +219,7 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
 
   /* ── airport reference point and label ── */
   {
-    const [ax, ay] = place(KHAF.latDeg, KHAF.lonDeg);
+    const [ax, ay] = place(activeAirport.latDeg, activeAirport.lonDeg);
     ctx.strokeStyle = '#6fd3ff';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -217,7 +232,7 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
     ctx.fillStyle = '#6fd3ff';
     ctx.font = '600 9px "Roboto Mono", ui-monospace, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(KHAF.icao, 8, 3);
+    ctx.fillText(activeAirport.icao, 8, 3);
     ctx.restore();
   }
 
@@ -274,10 +289,10 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5) {
      PFD can never disagree. */
   {
     const guidance = activeGuidance({ latDeg: lat, lonDeg: lon }, headingDeg);
-    const { east, north } = toLocalMetres(KHAF.latDeg, KHAF.lonDeg, lat, lon);
+    const { east, north } = toLocalMetres(activeAirport.latDeg, activeAirport.lonDeg, lat, lon);
     const distNm = guidance ? guidance.distanceNm : Math.hypot(east, north) / 1852;
     const brg = guidance ? guidance.bearingDeg : wrap360((Math.atan2(east, north) / DEG));
-    const label = guidance ? guidance.waypoint.ident : KHAF.icao;
+    const label = guidance ? guidance.waypoint.ident : activeAirport.icao;
     ctx.fillStyle = 'rgba(8,12,16,0.75)';
     ctx.fillRect(x, y, w, 15);
     ctx.fillStyle = INK;

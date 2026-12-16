@@ -1,7 +1,7 @@
 # Simulation Data Flow
 
 > **Status: Historical Phase 0 Proposal (`SUPERSEDED` as of `2026-12-11`).**  
-> The core three-channel worker architecture is implemented, with concrete differences from this Phase 0 draft: `src/simulation/telemetry.js` uses **46 slots (`0..45`)** (`T.BUS_VOLTS..T.MAGNETOS_POS` added; ENU position computed in `Aircraft.jsx`), controls pass as a plain object rather than `Float32Array`, edge events are `ready`, `error`, `onGround`, `engineRunning`, and `stallWarn`, and terrain elevation patches to the worker are unimplemented. See [`ARCHITECTURE.md`](../../ARCHITECTURE.md) for current contracts.
+> The core three-channel worker architecture is implemented, with concrete differences from this Phase 0 draft: `src/simulation/telemetry.js` used **46 slots (`0..45`)** when this note was written and uses **55 (`0..54`)** since `2026-12-14` (`T.BUS_VOLTS..T.MAGNETOS_POS` added; ENU position computed in `Aircraft.jsx`), controls pass as a plain object rather than `Float32Array`, edge events are `ready`, `error`, `onGround`, `engineRunning`, and `stallWarn`, and terrain elevation patches to the worker are unimplemented. See [`ARCHITECTURE.md`](../../ARCHITECTURE.md) for current contracts.
 
 **Status: proposed.**
 

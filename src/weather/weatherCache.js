@@ -85,7 +85,15 @@ export class WeatherCache {
     }
   }
 
-  _noteFailure(key) {
+  /**
+   * @param {string} key
+   * @param {string|null} [reason] why it failed, REMEMBERED so that a later
+   *   request suppressed by backoff can still say what originally went wrong.
+   *   Reporting a bare "backoff" tells the user only that we gave up, not why,
+   *   which is useless exactly when they are trying to diagnose a dead
+   *   provider.
+   */
+  _noteFailure(key, reason = null) {
     this.stats.failures++;
     const e = this._entries.get(key);
     const failures = (e?.failures ?? 0) + 1;
@@ -94,11 +102,13 @@ export class WeatherCache {
     if (e) {
       e.failures = failures;
       e.nextRetryAt = nextRetryAt;
+      e.lastError = reason ?? e.lastError ?? null;
     } else {
       // Remember the failure even with no value, so backoff applies to a key
       // that has never succeeded. Marked with value===undefined.
       this._entries.set(key, {
         value: undefined, storedAt: this._now(), ttlMs: 0, failures, nextRetryAt,
+        lastError: reason ?? null,
       });
     }
   }
@@ -138,7 +148,19 @@ export class WeatherCache {
         this.stats.staleServes++;
         return this._result(entry, true);
       }
-      return { value: null, status: 'missing', ageMs: Infinity, error: 'backoff' };
+      const failed = this._entries.get(key);
+      const since = failed?.nextRetryAt != null
+        ? Math.max(0, Math.round((failed.nextRetryAt - this._now()) / 1000))
+        : null;
+      return {
+        value: null,
+        status: 'missing',
+        ageMs: Infinity,
+        // Carry the ORIGINAL failure through, not just the fact of backing off.
+        error: failed?.lastError
+          ? `${failed.lastError} (retrying in ${since ?? '?'} s, ${failed.failures} failure(s))`
+          : 'backoff',
+      };
     }
 
     this.stats.misses++;
@@ -149,7 +171,7 @@ export class WeatherCache {
         this.set(key, value, ttlMs);
         return this._result(this._entries.get(key));
       } catch (err) {
-        this._noteFailure(key);
+        this._noteFailure(key, err?.message ?? String(err));
         const old = this._entries.get(key);
         if (old && old.value !== undefined) {
           this.stats.staleServes++;

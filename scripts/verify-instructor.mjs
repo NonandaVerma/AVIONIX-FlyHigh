@@ -32,7 +32,7 @@ try {
     const p = await browser.newPage({ viewport: { width: w, height: h } });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
-    await p.goto(`${srv.url}?aircraft=c172s`, { waitUntil: 'domcontentloaded' });
+    await p.goto(`${srv.url}?aircraft=c172s&direct=1`, { waitUntil: 'domcontentloaded' });
     await p.waitForFunction(() => window.__sim?.ready === true, null, { timeout: 60000 });
     await sleep(600);
 
@@ -62,7 +62,7 @@ try {
   const errs = [];
   page.on('pageerror', (e) => errs.push(e.message));
 
-  await page.goto(`${srv.url}?aircraft=c172s`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${srv.url}?aircraft=c172s&direct=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__sim?.ready === true, null, { timeout: 60000 });
   await sleep(600);
 

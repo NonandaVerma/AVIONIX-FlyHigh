@@ -43,10 +43,11 @@ function applyEnvironment(env) {
 let started = false;
 
 /** Idempotent — StrictMode mounts effects twice. */
-export function startWeather({ runwayHeadingDeg = null } = {}) {
+export function startWeather({ runwayHeadingDeg = null, airport = null } = {}) {
   if (started) return weather;
   started = true;
   if (runwayHeadingDeg != null) weather.runwayHeadingDeg = runwayHeadingDeg;
+  weather.setActiveAirport(airport);
   // Anchor weather time to the instant the session began.
   weather.time.anchor(Date.now(), 0);
   weather.start({ readState, applyEnvironment });
@@ -56,5 +57,6 @@ export function startWeather({ runwayHeadingDeg = null } = {}) {
 
 export function stopWeather() {
   weather.stop();
+  weather.setActiveAirport(null);
   started = false;
 }

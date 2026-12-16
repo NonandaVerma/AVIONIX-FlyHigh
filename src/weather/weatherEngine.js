@@ -25,7 +25,9 @@
  */
 import {
   ENGINE_TICK_MS, ENVIRONMENT_PUSH_MS, METAR_TTL_MS, SIGMET_TTL_MS,
-  METAR_MAX_AGE_MS, METAR_MAX_DISTANCE_M, QUALITY, PA_TO_PSF,
+  METAR_MAX_AGE_MS, METAR_MAX_DISTANCE_M, DEPARTURE_METAR_RADIUS_M,
+  QUALITY, PA_TO_PSF,
+  OBSERVATION, OBSERVATION_LABELS,
   WIND_SLEW_MS2, TEMP_SLEW_K_S, PRESSURE_SLEW_PA_S, MS_TO_FPS, GRID_STEP_DEG,
 } from './constants.js';
 import { WeatherCache } from './weatherCache.js';
@@ -37,9 +39,50 @@ import {
   vectorToWindFrom, windToJsbsimNED, windComponents, blendWinds,
 } from './windField.js';
 import { assessHazards } from './weatherHazards.js';
-import { fetchMetarsNear, fetchAirSigmets, AWC_ATTRIBUTION } from './providers/aviationWeatherProvider.js';
+import {
+  fetchMetarById, fetchMetarsNear, fetchAirSigmets, AWC_ATTRIBUTION,
+} from './providers/aviationWeatherProvider.js';
 import { ATTRIBUTION as OPEN_METEO_ATTRIBUTION } from './providers/openMeteoProvider.js';
 import { distanceMeters, projectPoint } from '../navigation/geo.js';
+
+/**
+ * Format an UNREACHABLE METAR error with a clear, non-conflated cause:
+ *   - client-side interception (extension HTTP 403 or blocked network error)
+ *   - confirmed upstream NOAA WAF 403 (distinct from 429 rate limits)
+ *   - HTTP 429 rate limiting
+ *   - non-JSON / proxy absent (`/wx`)
+ *   - timeouts / other transport failures
+ */
+export function formatMetarUnreachableDetail(errorStr) {
+  const err = String(errorStr ?? '');
+  const notJson = /non-JSON|Unexpected token|<!doctype|not valid JSON/i.test(err);
+  const isTimeout = /timeout/i.test(err);
+  const isUpstream403 = /HTTP 403\s*\(upstream\)/i.test(err);
+  const isClientIntercept = !isTimeout && !isUpstream403 && (
+    /HTTP 403/i.test(err)
+    || /ERR_BLOCKED_BY_CLIENT|Failed to fetch|NetworkError|Load failed/i.test(err)
+  );
+
+  if (isClientIntercept) {
+    return `${err} — a browser extension (ad-blocker, privacy or security tool) `
+      + 'may be blocking weather requests; the simulator is flying on model data.';
+  }
+  if (isUpstream403) {
+    return `${err} — NOAA blocked the request at their firewall. `
+      + 'This is NOT a rate limit (that returns 429). It usually clears by itself; '
+      + 'the engine keeps flying on model data and retries with backoff.';
+  }
+  if (/HTTP 429/.test(err)) {
+    return `${err} — NOAA rate limit (100 requests/minute) exceeded. `
+      + 'Something is requesting far more often than this engine should.';
+  }
+  if (notJson) {
+    return `${err} — /wx returned something that is not JSON. `
+      + 'Usual causes: no proxy (static deploy), or a dev server started '
+      + 'before the proxy was configured. Reload; it retries automatically.';
+  }
+  return err || 'provider did not respond';
+}
 
 /** JSBSim FGWinds::tType — ttNone, ttStandard, ttCulp, ttMilspec, ttTustin. */
 export const TURB_TYPE = { NONE: 0, STANDARD: 1, CULP: 2, MILSPEC: 3, TUSTIN: 4 };
@@ -81,20 +124,27 @@ export class WeatherEngine {
     grid = null,
     timeManager = new WeatherTimeManager({ now }),
     fetchMetarsImpl = fetchMetarsNear,
+    fetchMetarByIdImpl = null,
     fetchAdvisoriesImpl = fetchAirSigmets,
     gridStepDeg = GRID_STEP_DEG,
     model = null,
     useAviationWeather = true,
     runwayHeadingDeg = null,
+    activeAirport = null,
   } = {}) {
     this._now = now;
     this.cache = cache;
     this.grid = grid ?? new GlobalWeatherGrid({ cache, now, step: gridStepDeg, model });
     this.time = timeManager;
     this._fetchMetars = fetchMetarsImpl;
+    this._fetchMetarById = fetchMetarByIdImpl ?? (fetchMetarsImpl === fetchMetarsNear ? fetchMetarById : null);
     this._fetchAdvisories = fetchAdvisoriesImpl;
     this.useAviationWeather = useAviationWeather;
     this.runwayHeadingDeg = runwayHeadingDeg;
+    this.activeAirport = null;
+    this._metarColdTimeoutRetried = false;
+    this.lastMetarQueryMode = null;
+    if (activeAirport) this.setActiveAirport(activeAirport);
 
     this.enabled = true;
     /** Latest published snapshot. Read by UI/visuals; never written by them. */
@@ -109,6 +159,20 @@ export class WeatherEngine {
     this._ticking = false;
     this.tickCount = 0;
     this.attribution = [OPEN_METEO_ATTRIBUTION, AWC_ATTRIBUTION];
+  }
+
+  /** Bind the active departure airport so nearby METAR queries use `ids=<ICAO>`. */
+  setActiveAirport(airport) {
+    this._metarColdTimeoutRetried = false;
+    if (airport?.icao && Number.isFinite(airport.latDeg) && Number.isFinite(airport.lonDeg)) {
+      this.activeAirport = {
+        icao: String(airport.icao).trim().toUpperCase(),
+        latDeg: airport.latDeg,
+        lonDeg: airport.lonDeg,
+      };
+    } else {
+      this.activeAirport = null;
+    }
   }
 
   /** Idempotent, for StrictMode double-mounts. */
@@ -205,8 +269,13 @@ export class WeatherEngine {
     let metar = null;
     let advisories = null;
     let advisoriesAvailable = false;
-    if (this.useAviationWeather && !usedFallback) {
-      metar = await this._nearestApplicableMetar(state, validTimeMs);
+    let observation = { code: OBSERVATION.DISABLED, detail: null };
+    if (usedFallback) {
+      observation = { code: OBSERVATION.NO_MODEL, detail: null };
+    } else if (this.useAviationWeather) {
+      const found = await this._nearestApplicableMetar(state, validTimeMs);
+      metar = found.metar;
+      observation = found.status;
       const adv = await this._advisories(nowMs);
       advisories = adv.list;
       advisoriesAvailable = adv.available;
@@ -227,7 +296,7 @@ export class WeatherEngine {
     this.environment = environment;
 
     this.snapshot = this._buildSnapshot(state, conditions, hazardReport, metar, environment, {
-      usedFallback, validTimeMs, resolved,
+      usedFallback, validTimeMs, resolved, observation,
     });
 
     // Rate-limit the push independently of the tick, so a future faster tick
@@ -240,32 +309,141 @@ export class WeatherEngine {
     return this.snapshot;
   }
 
-  /** The nearest METAR that is close enough, recent enough, and applicable. */
+  /**
+   * The nearest METAR that is close enough, recent enough, and applicable.
+   *
+   * Returns `{metar, status}` rather than a bare METAR-or-null. Six different
+   * situations used to collapse into the same `null`, which made a dead
+   * provider indistinguishable from a quiet one: the caller could not tell the
+   * user anything useful, so it told them nothing at all.
+   */
+  async _fetchMetarWithColdRetry(loader) {
+    try {
+      return await loader();
+    } catch (err) {
+      const msg = err?.message ?? String(err);
+      // Cold-start protection: retry once on the very first session timeout so a
+      // warm-up stall does not poison cache backoff or flash a red banner.
+      // Genuine HTTP errors (403/404/429) or extension blocks fail immediately.
+      if (!this._metarColdTimeoutRetried && /timeout/i.test(msg)) {
+        this._metarColdTimeoutRetried = true;
+        return loader();
+      }
+      throw err;
+    } finally {
+      this._metarColdTimeoutRetried = true;
+    }
+  }
+
+  _pickMetarCandidate(list, state, validTimeMs) {
+    let nearestM = Infinity;
+    let freshestAgeMs = Infinity;
+    let sawInRange = false;
+
+    for (const m of list) {
+      if (m.latDeg == null || m.lonDeg == null) continue;
+      const d = distanceMeters({ latDeg: state.latDeg, lonDeg: state.lonDeg }, m);
+      if (d < nearestM) nearestM = d;
+      if (d > METAR_MAX_DISTANCE_M) continue;
+      sawInRange = true;
+      const age = m.observedAtMs != null ? validTimeMs - m.observedAtMs : null;
+      if (age != null && age < freshestAgeMs) freshestAgeMs = age;
+      if (age == null || age > METAR_MAX_AGE_MS || age < -10 * 60 * 1000) continue;
+      return { metar: { ...m, distanceM: d, ageMs: age }, nearestM, freshestAgeMs, sawInRange };
+    }
+    return { metar: null, nearestM, freshestAgeMs, sawInRange };
+  }
+
   async _nearestApplicableMetar(state, validTimeMs) {
-    if (!this.time.observationsApply(state.simTimeSec ?? 0)) return null;
-    // Key on the grid cell, not the exact position: inside a cell every
-    // position would otherwise be its own cache key and refetch.
+    const none = (code, detail = null) => ({ metar: null, status: { code, detail } });
+
+    if (!this.time.observationsApply(state.simTimeSec ?? 0)) {
+      return none(OBSERVATION.NOT_NOW, `weather clock is in ${this.time.mode} mode`);
+    }
+
+    // Near the active departure airport (<= DEPARTURE_METAR_RADIUS_M = 25 km),
+    // ask for `ids=<ICAO>` (~350-440 B instead of ~14 KB bbox). Beyond 25 km, or
+    // if that airport lacks a valid fresh report (e.g. closed overnight), fall
+    // back cleanly to the area bbox query covering METAR_MAX_DISTANCE_M.
+    const nearDeparture = Boolean(
+      this._fetchMetarById
+      && this.activeAirport?.icao
+      && distanceMeters(state, this.activeAirport) <= DEPARTURE_METAR_RADIUS_M,
+    );
+
+    if (nearDeparture) {
+      const icao = this.activeAirport.icao;
+      const idKey = `metar:id:${icao}`;
+      const idRes = await this.cache.get(
+        idKey,
+        () => this._fetchMetarWithColdRetry(
+          () => this._fetchMetarById(icao, {
+            latDeg: state.latDeg, lonDeg: state.lonDeg, nowMs: this._now(),
+          }),
+        ),
+        METAR_TTL_MS,
+      );
+      if (idRes.error) this._noteError(new Error(`METAR: ${idRes.error}`));
+      if (!Array.isArray(idRes.value)) {
+        this.lastMetarQueryMode = 'ids';
+        return none(OBSERVATION.UNREACHABLE, formatMetarUnreachableDetail(idRes.error));
+      }
+      const picked = this._pickMetarCandidate(idRes.value, state, validTimeMs);
+      if (picked.metar) {
+        this.lastMetarQueryMode = 'ids';
+        return {
+          metar: picked.metar,
+          status: { code: OBSERVATION.APPLIED, detail: null },
+        };
+      }
+    }
+
+    // Bbox fallback: key on the 0.5 deg grid cell so movement inside one cell
+    // does not refetch on every tick.
     const cellLat = Math.round(state.latDeg * 2) / 2;
     const cellLon = Math.round(state.lonDeg * 2) / 2;
     const key = `metar:${cellLat.toFixed(1)}:${cellLon.toFixed(1)}`;
 
     const res = await this.cache.get(
       key,
-      () => this._fetchMetars(cellLat, cellLon, { nowMs: this._now() }),
+      () => this._fetchMetarWithColdRetry(
+        () => this._fetchMetars(cellLat, cellLon, { nowMs: this._now() }),
+      ),
       METAR_TTL_MS,
     );
+    this.lastMetarQueryMode = 'bbox';
     if (res.error) this._noteError(new Error(`METAR: ${res.error}`));
     const list = res.value;
-    if (!Array.isArray(list) || !list.length) return null;
 
-    for (const m of list) {
-      const d = distanceMeters({ latDeg: state.latDeg, lonDeg: state.lonDeg }, m);
-      if (d > METAR_MAX_DISTANCE_M) continue;
-      const age = m.observedAtMs != null ? validTimeMs - m.observedAtMs : null;
-      if (age == null || age > METAR_MAX_AGE_MS || age < -10 * 60 * 1000) continue;
-      return { ...m, distanceM: d, ageMs: age };
+    if (!Array.isArray(list)) {
+      return none(OBSERVATION.UNREACHABLE, formatMetarUnreachableDetail(res.error));
     }
-    return null;
+    if (!list.length) return none(OBSERVATION.NO_STATION);
+
+    const { metar, nearestM, freshestAgeMs, sawInRange } = this._pickMetarCandidate(
+      list, state, validTimeMs,
+    );
+    if (metar) {
+      return {
+        metar,
+        status: { code: OBSERVATION.APPLIED, detail: null },
+      };
+    }
+
+    if (!sawInRange) {
+      return none(
+        OBSERVATION.TOO_FAR,
+        `nearest is ${(nearestM / 1000).toFixed(0)} km away, limit is `
+        + `${(METAR_MAX_DISTANCE_M / 1000).toFixed(0)} km`,
+      );
+    }
+    return none(
+      OBSERVATION.TOO_OLD,
+      Number.isFinite(freshestAgeMs)
+        ? `newest report is ${Math.round(freshestAgeMs / 60000)} min old, limit is `
+          + `${Math.round(METAR_MAX_AGE_MS / 60000)} min`
+        : null,
+    );
   }
 
   async _advisories(nowMs) {
@@ -454,6 +632,16 @@ export class WeatherEngine {
       runway: hazardReport.runway,
       relativeWind: relative,
       metar,
+      /*
+        Why an observation is or is not in play. Always present, including on
+        the happy path, so a consumer never has to infer "applied" from the
+        absence of a reason.
+      */
+      observation: {
+        ...extra.observation,
+        label: OBSERVATION_LABELS[extra.observation?.code] ?? 'Observation status unknown',
+        applied: extra.observation?.code === OBSERVATION.APPLIED,
+      },
       sources,
       quality: conditions.quality,
       fallback: extra.usedFallback,

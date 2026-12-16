@@ -3,16 +3,20 @@
  *
  * Strictly advisory: reads live telemetry and controls, displays instant
  * prioritized key cues in the top banner and right-rail panel, optionally plays
- * a short chime on target arrivals, and loads the KHAF visual pattern onto the
- * G1000 MFD map. Never moves any control itself.
+ * a short chime on target arrivals, and loads the active airport's visual
+ * pattern onto the G1000 MFD map. Never moves any control itself.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { createInstructorEngine } from '../instructor/instructorEngine.js';
 import { clearPatternFromMfd, loadPatternOnMfd } from '../instructor/patternRoute.js';
+import { navigation } from '../navigation/navigationState.js';
 import { createWeatherAdvisor } from '../weather/weatherAdvisor.js';
 import { weather } from '../weather/weatherRuntime.js';
 import { T } from '../simulation/telemetry.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
+import { getAirport } from '../environment/airportCatalogue.js';
+import { useSimStore } from '../store/useSimStore.js';
 
 export function InstructorBanner({ guidance }) {
   if (!guidance) return null;
@@ -31,19 +35,28 @@ export function InstructorBanner({ guidance }) {
   );
 }
 
-export function InstructorPanel({ onGuidanceChange }) {
+export function InstructorPanel({ airport = null, onGuidanceChange }) {
+  const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
+  const activeAirport = useMemo(
+    () => airport ?? (confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null) ?? DEFAULT_AIRPORT,
+    [airport, confirmedAirportIcao],
+  );
   const [active, setActive] = useState(false);
   const [chimeOn, setChimeOn] = useState(true);
   const [mfdRoute, setMfdRoute] = useState(true);
   const [guidance, setGuidance] = useState(null);
 
   const engineRef = useRef(null);
+  const engineIcaoRef = useRef(null);
   const advisorRef = useRef(null);
   const [wx, setWx] = useState({ advisories: [], status: null });
   const chimeOnRef = useRef(chimeOn);
   chimeOnRef.current = chimeOn;
 
-  if (!engineRef.current) engineRef.current = createInstructorEngine();
+  if (!engineRef.current || engineIcaoRef.current !== activeAirport.icao) {
+    engineRef.current = createInstructorEngine(activeAirport);
+    engineIcaoRef.current = activeAirport.icao;
+  }
   if (!advisorRef.current) advisorRef.current = createWeatherAdvisor();
 
   useEffect(() => {
@@ -53,6 +66,7 @@ export function InstructorPanel({ onGuidanceChange }) {
         get active() { return active; },
         get stage() { return engine.stage; },
         get chimeOn() { return chimeOnRef.current; },
+        get plan() { return navigation.plan.map((w) => ({ ...w })); },
         engine,
       };
     }
@@ -70,7 +84,8 @@ export function InstructorPanel({ onGuidanceChange }) {
     if (simulation.ready) {
       engine.syncFromState(simulation.current, simulation.controls);
     }
-    if (mfdRoute) loadPatternOnMfd(engine.route);
+    if (mfdRoute && engine.route.supported) loadPatternOnMfd(engine.route);
+    else clearPatternFromMfd();
 
     let lastKey = '';
     let lastWxKey = '';
@@ -224,7 +239,12 @@ export function InstructorPanel({ onGuidanceChange }) {
         <button
           className={`tiny-btn${mfdRoute ? ' on' : ''}`}
           onClick={toggleMfdRoute}
-          title="Show KHAF pattern route on MFD map"
+          disabled={!engineRef.current?.route?.supported}
+          title={
+            engineRef.current?.route?.supported
+              ? `Show ${activeAirport.icao} pattern route on MFD map`
+              : `No usable runway pattern route for ${activeAirport.icao}`
+          }
         >
           {mfdRoute ? 'mfd route' : 'no route'}
         </button>

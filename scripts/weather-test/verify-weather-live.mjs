@@ -37,7 +37,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(`CONSOLE: ${m.
 
 try {
   console.log(`=== WEATHER ENGINE LIVE VERIFICATION ===\n${server.url}\n`);
-  await page.goto(server.url, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${server.url}?direct=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(
     () => document.querySelector('.pill')?.textContent?.trim() === 'ready',
     null, { timeout: 90000 },
@@ -166,6 +166,8 @@ try {
       const steady = await page.evaluate(() => window.__sim.probe([
         'atmosphere/wind-north-fps', 'atmosphere/wind-east-fps', 'atmosphere/P-sl-psf',
         'atmosphere/delta-T', 'atmosphere/turb-type',
+        // Read in the SAME probe as the steady wind. See the note below.
+        'atmosphere/total-wind-east-fps',
       ]).then((r) => r.values));
 
       const sentN = fdm.sent.windNorthFps;
@@ -180,8 +182,18 @@ try {
       check('temperature bias we sent is the one JSBSim holds',
         Math.abs(steady['atmosphere/delta-T'] - fdm.sent.deltaTRankine) < 1e-6);
 
-      const totalE = fdm.windEast;
-      const steadyEms = sentE * 0.3048;
+      /*
+        Both of these come from ONE probe, so they are sampled in the same
+        worker tick.
+
+        An earlier version compared a TELEMETRY sample of the total wind
+        against the value the main thread had last SENT. Those are different
+        instants, and because the engine slew-limits wind, the two legitimately
+        disagree while a change is still being eased in — which made this check
+        fail about one run in four for no reason at all.
+      */
+      const totalE = steady['atmosphere/total-wind-east-fps'] * 0.3048;
+      const steadyEms = steady['atmosphere/wind-east-fps'] * 0.3048;
       if (fdm.sent.turbSeverityIndex > 0) {
         // Bounded, not "non-zero": a single sample of a Dryden process can
         // legitimately be ~0 at the instant it is read, which would make this
@@ -192,7 +204,8 @@ try {
           `steady ${steadyEms.toFixed(2)} vs total ${totalE.toFixed(2)} m/s at severity ${fdm.sent.turbSeverityIndex}`);
       } else {
         check('total wind equals steady wind with turbulence off',
-          Math.abs(totalE - steadyEms) < 0.01);
+          Math.abs(totalE - steadyEms) < 0.01,
+          `steady ${steadyEms.toFixed(4)} vs total ${totalE.toFixed(4)} m/s`);
       }
     }
   }

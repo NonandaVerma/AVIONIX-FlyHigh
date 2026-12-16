@@ -482,7 +482,7 @@ export function drawMfd(ctx, w, h, t, options = {}) {
   // we already had and the map, rather than trading one for the other.
   const stripW = Math.round(w * 0.30);
   drawEngineStrip(ctx, 0, 0, stripW, h, t);
-  drawMovingMap(ctx, stripW + 1, 0, w - stripW - 1, h, t, options.rangeNm ?? 5);
+  drawMovingMap(ctx, stripW + 1, 0, w - stripW - 1, h, t, options.rangeNm ?? 5, options.airport);
 
   // Divider.
   ctx.strokeStyle = 'rgba(255,255,255,0.18)';

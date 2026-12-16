@@ -49,9 +49,32 @@ export const ATTRIBUTION = 'Weather data by Open-Meteo.com (CC BY 4.0) · NOAA G
  * above the type's 13,500 ft service ceiling. Adding levels costs response
  * size on every fetch, so the list stops where the aeroplane does.
  */
-export const PRESSURE_LEVELS_HPA = [1000, 925, 850, 700, 600, 500];
+/**
+ * Pressure levels requested, surface upward.
+ *
+ * 975/950/900 were added on `2026-12-15` for VERTICAL RESOLUTION NEAR THE
+ * GROUND. With 1000 and 925 alone the first two samples sit ~180 m and ~840 m
+ * up, so a stratus deck between them is invisible: measured at EGLL the model
+ * reported 76% low cloud while no individual level exceeded 10%, and the
+ * engine could not locate a ceiling it knew was there. The extra levels close
+ * the gap to roughly 200 m through the band where light-aircraft ceilings
+ * actually occur, and they sharpen wind and temperature interpolation on
+ * approach as a side effect. They ride along in the same HTTP request.
+ */
+export const PRESSURE_LEVELS_HPA = [1000, 975, 950, 925, 900, 850, 700, 600, 500];
 
-const LEVEL_VARS = ['temperature', 'relative_humidity', 'wind_speed', 'wind_direction', 'geopotential_height'];
+/**
+ * Per-pressure-level variables.
+ *
+ * `cloud_cover` was added on `2026-12-15`. Without it the engine had no idea
+ * WHERE the model put its cloud, only how much there was in the low/mid/high
+ * thirds, and cloud base had to be guessed from a surface-parcel LCL rule.
+ * That rule is wrong by roughly 3x in a marine layer — precisely the regime
+ * Half Moon Bay sits in most mornings — because coastal stratus forms from
+ * air aloft rather than from a lifted surface parcel. Asking for cloud cover
+ * at each level costs nothing extra: it rides along in the same request.
+ */
+const LEVEL_VARS = ['temperature', 'relative_humidity', 'cloud_cover', 'wind_speed', 'wind_direction', 'geopotential_height'];
 
 const SURFACE_VARS = [
   'temperature_2m',
@@ -187,6 +210,7 @@ export function normaliseLocation(block, requested, fetchedAtMs) {
     const spd = col(`wind_speed_${p}hPa`);
     const dir = col(`wind_direction_${p}hPa`);
     const gph = col(`geopotential_height_${p}hPa`);
+    const ccp = col(`cloud_cover_${p}hPa`);
 
     const series = [];
     let any = false;
@@ -197,10 +221,13 @@ export function normaliseLocation(block, requested, fetchedAtMs) {
       const tC = num(temp[i]);
       if (s == null || d == null || gh == null || tC == null) { series.push(null); continue; }
       any = true;
+      const cloudPct = num(ccp[i]);
       series.push({
         altM: geopotentialToGeometric(gh),
         tempK: C_TO_K(tC),
         rh: num(rh[i]),
+        /** 0-1 fraction, or null when this model does not publish it. */
+        cloudCover: cloudPct == null ? null : cloudPct / 100,
         wind: windFromToVector(d, s),
         windDirFromDeg: d,
         windSpeedMs: s,

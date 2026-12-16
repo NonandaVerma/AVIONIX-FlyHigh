@@ -27,6 +27,8 @@ import { radios } from '../navigation/radioState.js';
 import { navigation } from '../navigation/navigationState.js';
 import { SCREEN_HZ, makeRateLimiter } from '../instruments/redrawRate.js';
 import { useSimStore } from '../store/useSimStore.js';
+import { getAirport } from '../environment/airportCatalogue.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
 import { spinDelta, bladeOpacity, makeFadeable, setOpacity } from '../aircraft/propellerSpin.js';
 
 /**
@@ -326,6 +328,11 @@ function MovingParts({ moving, root }) {
 
 export function KrLive({ parts }) {
   const rangeNm = useSimStore((s) => s.mapRangeNm);
+  const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
+  const airport = useMemo(
+    () => (confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null) ?? DEFAULT_AIRPORT,
+    [confirmedAirportIcao],
+  );
   // Dev handle for verification. A test cannot read the store through a
   // dynamic import under Vite — HMR can hand back a second module instance
   // whose state never changes — so the live value is published from the
@@ -337,7 +344,7 @@ export function KrLive({ parts }) {
   return (
     <>
       {displays.pfd && <GlassScreen spec={displays.pfd} draw={drawPfd} />}
-      {displays.mfd && <GlassScreen spec={displays.mfd} draw={drawMfd} options={{ rangeNm }} />}
+      {displays.mfd && <GlassScreen spec={displays.mfd} draw={drawMfd} options={{ rangeNm, airport }} />}
       <StandbyGauges />
       <MovingParts moving={moving} root={parts.root} />
     </>

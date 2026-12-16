@@ -26,7 +26,7 @@ for (const { w, h } of SIZES) {
   const p = await b.newPage({ viewport: { width: w, height: h } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto('http://localhost:5173/', { waitUntil: 'domcontentloaded' });
+  await p.goto('http://localhost:5173/?direct=1', { waitUntil: 'domcontentloaded' });
   await p.waitForFunction(() => window.__sim?.ready === true, { timeout: 60000 });
   await p.waitForTimeout(1200);
 

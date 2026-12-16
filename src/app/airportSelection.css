@@ -1,0 +1,525 @@
+/* Light-mode Airport Selection UI (Phase C.1)
+ * Intentionally isolated from cockpit HUD CSS in `styles.css` so the cockpit's
+ * existing dark instrument aesthetic remains untouched.
+ */
+.airport-screen {
+  --sel-bg: #F5F7FA;
+  --sel-surface: #FFFFFF;
+  --sel-text: #172B3A;
+  --sel-muted: #667789;
+  --sel-accent: #2878B8;
+  --sel-accent-hover: #1E639B;
+  --sel-selected-bg: #EFF6FC;
+  --sel-border: #E1E7ED;
+  --sel-border-hover: #B8CADB;
+  --sel-warn-text: #9A5B13;
+  --sel-warn-bg: #FEF6E8;
+  --sel-warn-border: #F2D29B;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  background: var(--sel-bg);
+  color: var(--sel-text);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  padding: 36px 32px 28px;
+}
+
+.airport-shell {
+  max-width: 1380px;
+  min-height: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.airport-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.airport-brand {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sel-accent);
+}
+
+.airport-title {
+  margin: 0;
+  font-size: clamp(26px, 2.8vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--sel-text);
+}
+
+.airport-subtitle {
+  margin: 2px 0 0;
+  font-size: 15px;
+  color: var(--sel-muted);
+  font-weight: 400;
+}
+
+.airport-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+@media (max-width: 1239px) {
+  .airport-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 699px) {
+  .airport-screen {
+    padding: 22px 16px 24px;
+  }
+  .airport-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
+.airport-card {
+  background: var(--sel-surface);
+  border: 1.5px solid var(--sel-border);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 2px 8px rgba(23, 43, 58, 0.05);
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.airport-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--sel-border-hover);
+  box-shadow: 0 10px 24px rgba(23, 43, 58, 0.08);
+}
+
+.airport-card.selected {
+  border-color: var(--sel-accent);
+  background: var(--sel-selected-bg);
+  box-shadow: 0 0 0 1px var(--sel-accent), 0 10px 24px rgba(40, 120, 184, 0.14);
+}
+
+/* Main clickable surface (zero nested interactive controls) */
+.airport-card .airport-card-main {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.airport-card .airport-card-main:hover {
+  border-color: transparent;
+}
+
+.airport-card .airport-card-main:focus-visible {
+  outline: 2px solid var(--sel-accent);
+  outline-offset: -2px;
+}
+
+.airport-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #DCE6F0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--sel-border);
+}
+
+.airport-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 240ms ease;
+}
+
+.airport-card:hover .airport-thumb img {
+  transform: scale(1.025);
+}
+
+.airport-thumb.is-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: #EDF2F7;
+  color: var(--sel-muted);
+}
+
+.fallback-icao {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--sel-text);
+}
+
+.fallback-caption {
+  font-size: 12px;
+}
+
+.airport-card-body {
+  padding: 16px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+}
+
+.airport-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.airport-name {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--sel-text);
+}
+
+.airport-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sel-muted);
+  line-height: 1.35;
+}
+
+.airport-essentials {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--sel-border);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.airport-card.selected .airport-essentials {
+  border-top-color: rgba(40, 120, 184, 0.22);
+}
+
+.essential-item {
+  min-width: 0;
+}
+
+.essential-length {
+  grid-column: 1 / -1;
+}
+
+.essential-item dt {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sel-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.essential-item dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sel-text);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.disputed-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sel-warn-text);
+  background: var(--sel-warn-bg);
+  border: 1px solid var(--sel-warn-border);
+  border-radius: 4px;
+  padding: 0 6px;
+  line-height: 1.45;
+}
+
+.length-note {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sel-warn-text);
+}
+
+.airport-card-actions {
+  padding: 10px 18px 12px;
+  border-top: 1px solid var(--sel-border);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.airport-card.selected .airport-card-actions {
+  border-top-color: rgba(40, 120, 184, 0.22);
+}
+
+.airport-card-actions .details-link {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sel-accent);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.airport-card-actions .details-link:hover {
+  background: rgba(40, 120, 184, 0.08);
+  border-color: transparent;
+  color: var(--sel-accent-hover);
+}
+
+.airport-card-actions .details-link:focus-visible {
+  outline: 2px solid var(--sel-accent);
+  outline-offset: 2px;
+}
+
+.airport-footer {
+  margin-top: auto;
+  background: var(--sel-surface);
+  border: 1px solid var(--sel-border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  box-shadow: 0 4px 14px rgba(23, 43, 58, 0.06);
+}
+
+.selection-summary {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.summary-primary {
+  font-size: 15px;
+  color: var(--sel-text);
+}
+
+.summary-label {
+  color: var(--sel-muted);
+}
+
+.summary-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--sel-muted);
+  line-height: 1.45;
+}
+
+.summary-disputed {
+  color: var(--sel-warn-text);
+}
+
+.summary-empty {
+  font-size: 14px;
+  color: var(--sel-muted);
+}
+
+.airport-footer .continue-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 11px 24px;
+  border-radius: 8px;
+  border: 1px solid var(--sel-accent);
+  background: var(--sel-accent);
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 120ms ease, box-shadow 150ms ease, opacity 150ms ease;
+  flex: 0 0 auto;
+}
+
+.airport-footer .continue-btn:hover:not(:disabled) {
+  background: var(--sel-accent-hover);
+  border-color: var(--sel-accent-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(40, 120, 184, 0.24);
+}
+
+.airport-footer .continue-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.airport-footer .continue-btn:focus-visible {
+  outline: 2px solid var(--sel-accent);
+  outline-offset: 2px;
+}
+
+.airport-footer .continue-btn:disabled {
+  cursor: not-allowed;
+  background: #DCE4EC;
+  border-color: #DCE4EC;
+  color: #7D8E9F;
+  box-shadow: none;
+}
+
+.airport-attribution {
+  font-size: 12px;
+  color: var(--sel-muted);
+  text-align: center;
+  padding-bottom: 4px;
+}
+
+/* Optional Field Details Modal */
+.details-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(23, 43, 58, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.details-dialog {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--sel-surface);
+  color: var(--sel-text);
+  border: 1px solid var(--sel-border);
+  border-radius: 12px;
+  padding: 22px 24px;
+  box-shadow: 0 20px 48px rgba(23, 43, 58, 0.2);
+}
+
+.details-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sel-border);
+}
+
+.details-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sel-accent);
+  margin-bottom: 4px;
+}
+
+.details-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--sel-text);
+}
+
+.details-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--sel-muted);
+}
+
+.details-dialog .details-close {
+  appearance: none;
+  background: #F0F4F8;
+  color: var(--sel-text);
+  border: 1px solid var(--sel-border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.details-dialog .details-close:hover {
+  background: #E4ECF3;
+  border-color: var(--sel-border-hover);
+}
+
+.details-grid {
+  margin: 16px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+@media (max-width: 520px) {
+  .details-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.details-row dt {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sel-muted);
+  margin-bottom: 2px;
+}
+
+.details-row dd {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--sel-text);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.details-muted {
+  font-size: 12px;
+  color: var(--sel-muted);
+  font-weight: 400;
+}
+
+.details-notice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sel-warn-bg);
+  border: 1px solid var(--sel-warn-border);
+  color: var(--sel-warn-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.details-attrib {
+  padding-top: 12px;
+  border-top: 1px solid var(--sel-border);
+  font-size: 12px;
+  color: var(--sel-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.4;
+}

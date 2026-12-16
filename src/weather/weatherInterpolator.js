@@ -212,12 +212,114 @@ export function hydrostaticPressure(pRefPa, altRefM, altM, tempK) {
 
 /**
  * Lifted condensation level above ground, metres. Espy's approximation:
- * ~125 m per kelvin of spread. A MODEL, not an observation — any cloud base
- * derived from it is tagged SIMULATED.
+ * ~125 m per kelvin of spread.
+ *
+ * ── NO LONGER USED FOR CLOUD BASE. READ THIS BEFORE REINSTATING IT. ──
+ * This rule lifts a SURFACE parcel dry-adiabatically until it saturates. That
+ * is a fair model for convective cumulus over land, and a badly wrong one for
+ * a marine layer, where the deck forms from air above a shallow, nearly
+ * saturated boundary layer. The surface spread is then ~1 K and the rule
+ * collapses the base toward the ground.
+ *
+ * Measured at KHAF on 2026-12-14: this produced a 428 ft ceiling against an
+ * observed 1,300 ft, which also dragged the flight category from MVFR to
+ * LIFR. On 2026-12-15 the station reported 12/12 — a spread of ZERO — which
+ * would put cloud on the ground against an observed 1,100 ft base.
+ *
+ * Kept and still exported because it remains a meaningful diagnostic and is
+ * unit-tested, but `cloudBaseFromLevels` is what the engine uses now.
  */
 export function lclHeightM(tempK, dewK) {
   if (tempK == null || dewK == null) return null;
   return Math.max(0, 125 * (tempK - dewK));
+}
+
+/**
+ * Per-level cloud fraction at or above which a model level counts as holding
+ * a real cloud layer.
+ *
+ * ── WHY THIS IS 0.25 AND NOT THE 5/8 BKN FIGURE ──
+ * It is tempting to reuse the aviation BKN threshold here. That would be a
+ * category error: a METAR's BKN describes the proportion of the SKY DOME
+ * obscured as seen from the ground, whereas this is the model's cloud
+ * fraction within one thin pressure surface. The two are not the same
+ * quantity and do not share a scale.
+ *
+ * Measured at EGLL on 2026-12-15: the model reported 76% low cloud overall
+ * while its individual levels peaked at 38%. A 5/8 test would have declared
+ * a clear sky over London on an overcast day.
+ *
+ * 0.25 is a judgement, chosen so a layer carrying a meaningful share of the
+ * column's cloud registers while thin wisps do not. It is a SIMULATED
+ * approximation and the value it produces is a modelled cloud base, never a
+ * reported ceiling — `ceilingMslM` stays reserved for METAR.
+ */
+export const SIGNIFICANT_COVER_THRESHOLD = 0.25;
+
+/**
+ * Permissive per-level threshold used ONLY to pick a visual cloud-deck height
+ * when no single pressure level reaches `SIGNIFICANT_COVER_THRESHOLD`. Never
+ * used as a reported ceiling or cloud base.
+ */
+export const VISUAL_COVER_THRESHOLD = 0.05;
+
+/**
+ * Lowest model pressure level carrying at least `VISUAL_COVER_THRESHOLD` cover,
+ * strictly as a rendering approximation when the reported cloud base is null.
+ * Never exposed in the Weather Panel or treated as a ceiling.
+ */
+export function visualCloudBaseFromLevels(samples) {
+  if (!Array.isArray(samples)) return null;
+  const usable = samples
+    .filter((s) => s && Number.isFinite(s.altM) && s.cloudCover != null)
+    .sort((a, b) => a.altM - b.altM);
+  for (const s of usable) {
+    if (s.cloudCover >= VISUAL_COVER_THRESHOLD) return s.altM;
+  }
+  return null;
+}
+
+/**
+ * Lowest modelled cloud layer, from per-level cloud cover.
+ *
+ * Walks the model's own pressure levels from the ground up and returns the
+ * first one carrying at least `SIGNIFICANT_COVER_THRESHOLD` cover. This asks the
+ * model WHERE it put its cloud instead of inferring it from surface humidity.
+ *
+ * ── THE LIMITATION, STATED PLAINLY ──
+ * The levels are coarse near the ground: at KHAF 1000 hPa sits at ~188 m and
+ * 925 hPa at ~846 m. A stratus deck based at 335 m therefore falls BETWEEN
+ * samples, and the returned base can only ever be one of those heights — it
+ * is a bracket, not a measurement. A real METAR ceiling is always better and
+ * always takes precedence in weatherEngine.js.
+ *
+ * Returns null when the model publishes no per-level cover, or when no level
+ * reaches the threshold. Null means "not known", and the caller must show it
+ * as unknown rather than substituting a guess.
+ *
+ * @param {Array<{altM:number, cloudCover:number|null}|null>} samples
+ *   per-level samples, ascending by altitude
+ * @returns {{altM:number, cover:number}|null}
+ */
+export function cloudBaseFromLevels(samples) {
+  if (!Array.isArray(samples)) return null;
+  const usable = samples
+    .filter((s) => s && Number.isFinite(s.altM) && s.cloudCover != null)
+    .sort((a, b) => a.altM - b.altM);
+  for (let i = 0; i < usable.length; i++) {
+    const s = usable[i];
+    if (s.cloudCover < SIGNIFICANT_COVER_THRESHOLD) continue;
+    // How tightly the base is pinned down: the gap to the next level below.
+    // Reported so the caller can say "somewhere in this bracket" rather than
+    // implying the model resolved a sharp cloud base it never saw.
+    const below = usable[i - 1];
+    return {
+      altM: s.altM,
+      cover: s.cloudCover,
+      resolutionM: below ? s.altM - below.altM : null,
+    };
+  }
+  return null;
 }
 
 /**
@@ -306,9 +408,25 @@ export function evaluate(resolved, { latDeg, lonDeg, altM, validTimeMs }) {
   const density = pressurePa != null && tempK != null
     ? airDensity(pressurePa, tempK, rh) : null;
 
-  // Cloud base: the LCL from the surface temperature/dew-point spread. This is
-  // a MODEL. METAR layers, when available, override it in weatherEngine.js.
-  const lclM = lclHeightM(surfaceTempK, surfaceDewK);
+  /*
+    Cloud base, from the MODEL'S OWN vertical cloud distribution.
+
+    This replaced a surface-parcel LCL estimate that was wrong by about 3x in
+    marine-layer conditions (see lclHeightM above). When the model publishes
+    no per-level cover, or places no layer above the threshold, the base is
+    left NULL — the panel then shows a dash. An unknown ceiling displayed as
+    a dash is honest; an invented one that happens to be tagged SIMULATED is
+    not, because the number is what a pilot reads.
+  */
+  const levelCount = samples.reduce((n, x) => Math.max(n, x.profile.levels?.length ?? 0), 0);
+  const blendedLevels = [];
+  for (let i = 0; i < levelCount; i++) {
+    const lvlAltM = blend((x) => x.profile.levels?.[i]?.altM);
+    const lvlCover = blend((x) => x.profile.levels?.[i]?.cloudCover);
+    if (lvlAltM != null) blendedLevels.push({ altM: lvlAltM, cloudCover: lvlCover });
+  }
+  const levelCloud = cloudBaseFromLevels(blendedLevels);
+  const visualLevelAltM = levelCloud ? levelCloud.altM : visualCloudBaseFromLevels(blendedLevels);
 
   const sampleQuality = samples.reduce(
     (q, x) => worstQuality(q, x.sample.quality), QUALITY.OBSERVED,
@@ -349,9 +467,17 @@ export function evaluate(resolved, { latDeg, lonDeg, altM, validTimeMs }) {
 
     cloud: {
       total: cloudTotal, low: cloudLow, mid: cloudMid, high: cloudHigh,
-      /** MSL. Derived from the LCL unless a METAR supplies a real base. */
-      baseMslM: lclM != null && groundM != null ? groundM + lclM : null,
-      baseSource: QUALITY.SIMULATED,
+      /**
+       * MSL. The lowest MODEL level carrying BKN-or-more cover, or null when
+       * the model does not say. A METAR layer overrides it in
+       * weatherEngine.js and is always preferred.
+       */
+      baseMslM: levelCloud ? levelCloud.altM : null,
+      baseSource: levelCloud ? QUALITY.FORECAST : null,
+      /** Vertical resolution of the above — the gap to the next model level. */
+      baseResolutionM: levelCloud ? levelCloud.resolutionM : null,
+      /** Permissive rendering-only height hint when `baseMslM` is null. Not a ceiling. */
+      visualBaseMslM: visualLevelAltM,
       ceilingMslM: null,
       ceilingSource: null,
     },

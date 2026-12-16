@@ -89,6 +89,7 @@ export function WeatherPanel() {
   const valueRefs = useRef([]);
   const dotRefs = useRef([]);
   const headRef = useRef();
+  const obsRef = useRef();
   const sourceRef = useRef();
   const posRef = useRef();
   const [open, setOpen] = useState(true);
@@ -129,6 +130,29 @@ export function WeatherPanel() {
         const cat = snap.flightCategory ?? '—';
         headRef.current.textContent = snap.fallback ? 'NO DATA' : cat;
         headRef.current.className = `wx-cat wx-cat-${String(cat).toLowerCase()}${snap.fallback ? ' wx-cat-none' : ''}`;
+      }
+
+      /*
+        The observation banner.
+
+        This is the single most important line in the panel when it is NOT
+        green: without a METAR the cloud ceiling falls back to a modelled
+        estimate that can be wrong by a factor of three, and every value
+        below loses its observational anchor. A user once compared this panel
+        against the real KHAF METAR and could not tell why they disagreed —
+        the numbers were honestly tagged SIM, but nothing said the
+        observation pipeline was dead. Now it says so, and why.
+      */
+      if (obsRef.current) {
+        const o = snap.observation;
+        if (!o || o.applied) {
+          obsRef.current.textContent = '';
+          obsRef.current.className = 'wx-obs wx-obs-ok';
+        } else {
+          const why = o.detail ? ` — ${o.detail}` : '';
+          obsRef.current.textContent = `MODEL ONLY · NO OBSERVATION · ${o.label}${why}`;
+          obsRef.current.className = `wx-obs wx-obs-${String(o.code).toLowerCase()}`;
+        }
       }
 
       if (sourceRef.current) {
@@ -186,6 +210,7 @@ export function WeatherPanel() {
 
           {/* Where the numbers came from, and how old they are. Without this
               the panel would be indistinguishable from invented weather. */}
+          <div className="wx-obs" ref={obsRef} />
           <div className="tiny dim wx-source" ref={sourceRef} />
           <div className="tiny dim wx-pos" ref={posRef} />
           <div className="tiny dim wx-legend">

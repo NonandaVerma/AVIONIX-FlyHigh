@@ -984,6 +984,10 @@ looks like a simulator.
 -   CesiumJS and geographical-data approaches have been investigated
     separately. They must not silently replace the agreed Three.js/R3F
     foundation.
+    **OUTCOME (settled, 2026-12): CesiumJS was REJECTED and never
+    adopted.** Tiled terrain is served by `3d-tiles-renderer` inside the
+    Three.js/R3F scene. This bullet is the original requirement, not a
+    description of what was built — see ARCHITECTURE.md invariant 5.
 -   Prefer free and open-source tools and assets, verify licences, and
     avoid paid services or unexpected usage-based costs.
 -   Do not make major technology replacements or remove agreed

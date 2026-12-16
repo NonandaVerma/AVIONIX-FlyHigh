@@ -42,6 +42,7 @@ User Input (Keyboard InputManager.js / HUD AxisControl.jsx / 3D KrControls.jsx +
         2. applyControls() -> sdk.setPropertyValue('fcs/*' / 'propulsion/*')
         3. sdk.run() [JSBSim WASM C++ 6-DOF]
         4. snapshot() -> Float64Array(46) SI telemetry + edge events (onGround, engineRunning, stallWarn)
+           [superseded 2026-12-14: 55 slots, +9 atmosphere read-backs]
   └─> SimulationClient.update() (lerp / shortest-angle slerp)
   └─> Renderers (useFrame / rAF, zero React re-renders for continuous data):
         ├─ Aircraft.jsx -> geodeticToEnu() -> root pose + KrAircraftModel.jsx (5 surfaces + prop)
@@ -88,7 +89,7 @@ Every test below was executed unmodified against the existing repository on `202
 | **Flight dynamics** | Yes (JSBSim 120 Hz worker) | Yes (2026-12-10) | Yes (all basic flight regimes) | Partial (ISA, uncalibrated power lapse) | Core engine | **Mature Core** |
 | **Flight controls** | Yes (kbd + HUD + 3D cockpit) | Yes (prior + 2026-12-10) | Yes (no gamepad / diff brakes) | N/A | Yes (all primary + trim/flaps/brakes) | **Mature (minus gamepad)** |
 | **Cockpit** | Yes (KR G1000 + standby + switches) | Yes (prior + 2026-12-10) | Yes (minus bezel UI & alt/sixPack baro) | N/A | Yes (reads actual telemetry) | **High Visual/Primary Functional** |
-| **Telemetry** | Yes (`Float64Array(46)`) | Yes (2026-12-10) | Yes | N/A | Yes (worker-authoritative) | **Production-Grade Architecture** |
+| **Telemetry** | Yes (`Float64Array(46)`; **55 since 2026-12-14**) | Yes (2026-12-10) | Yes | N/A | Yes (worker-authoritative) | **Production-Grade Architecture** |
 | **VFR** | Partial | Partial | Visual VFR @ KHAF only | Yes (KHAF terrain/imagery) | No wind/weather | **Early VFR Demonstrator** |
 | **IFR** | Minimal (GPS D-> / FD bars) | Partial (Phase E prior) | No (no VOR/ILS/procedures/IMC) | No navaids/procedures | No radio signal physics | **Not Operational** |
 | **Airport** | Partial (`KHAF` only) | Partial (`validate-coordinates`) | Visual + basic surface only | Partial (KHAF runway coords; procedural buildings) | Flat ground contact only | **Single-Field Prototype** |

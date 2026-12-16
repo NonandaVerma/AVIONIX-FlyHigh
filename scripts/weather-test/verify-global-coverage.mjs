@@ -254,10 +254,23 @@ check('sites lying exactly on a lattice line use only the corners that carry wei
   covered.filter((r) => r.conditions.cornerCount < 4)
     .map((r) => `${r.site.id}:${r.conditions.cornerCount}`).join(' ') || 'none');
 
-check('a modelled cloud base is labelled SIMULATED, not reported as observed',
-  covered.every((r) => r.conditions.cloud.baseSource === QUALITY.SIMULATED
-    || r.conditions.cloud.baseMslM == null),
-  'cloud base here is an LCL estimate — no METAR is applied in this script');
+/*
+  Cloud base is now taken from the MODEL'S own per-level cloud cover, not from
+  a surface-parcel LCL estimate. Two outcomes are legitimate and a third is
+  not: a FORECAST base (a model level carried BKN-or-more cover), or NO base
+  at all (the model placed no such layer). What must never happen is a base
+  with no source, or one claiming to be an observation — no METAR is applied
+  in this script.
+*/
+const withBase = covered.filter((r) => r.conditions.cloud.baseMslM != null);
+check('every model cloud base is labelled FORECAST, and never OBSERVED',
+  withBase.every((r) => r.conditions.cloud.baseSource === QUALITY.FORECAST),
+  withBase.length
+    ? withBase.map((r) => `${r.site.id}:${(r.conditions.cloud.baseMslM * M_TO_FT).toFixed(0)}ft/${r.conditions.cloud.baseSource}`).join(' ')
+    : 'no site had a modelled ceiling this run');
+check('a site with no modelled cloud layer reports NO base rather than guessing one',
+  covered.every((r) => r.conditions.cloud.baseMslM != null || r.conditions.cloud.baseSource == null),
+  `${covered.length - withBase.length}/${covered.length} sites report no ceiling`);
 
 check('the boundary-layer wind near the surface is labelled SIMULATED',
   await (async () => {

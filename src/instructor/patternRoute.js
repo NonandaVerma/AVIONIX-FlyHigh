@@ -1,18 +1,59 @@
 /**
- * Local visual traffic circuit around KHAF Runway 12 (137°T) for the live
- * voice flight instructor.
+ * Local visual traffic circuit around the active departure runway for the live
+ * HUD flight instructor.
  *
- * Reuses the exact published KHAF coordinates from `src/environment/airports.js`
- * and geodesic math from `src/navigation/geo.js`, and matches the proven
- * coastal circuit flown by the autonomous flight test pilot.
+ * Driven by the active airport catalogue record (`airportCatalogue.js` /
+ * `spawnConfig.js`) and geodesic math (`navigation/geo.js`). All waypoint
+ * altitudes are computed relative to `fieldElevationFt` (MSL) rather than
+ * hardcoded to sea-level KHAF.
  */
-import { KHAF } from '../environment/airports.js';
-import { projectPoint } from '../navigation/geo.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
+import { getSpawnConfig } from '../environment/spawnConfig.js';
+import { bearingDeg, projectPoint } from '../navigation/geo.js';
 import { navigation } from '../navigation/navigationState.js';
 
-export function buildKhafPatternRoute() {
-  const th = KHAF.runway.ends.le;
-  const rwyHdg = KHAF.runway.headingDeg; // 137 deg true (RWY 12)
+const M_TO_FT = 3.280839895;
+const PATTERN_ALT_AGL_FT = 800;
+
+export function buildPatternRoute(airport = DEFAULT_AIRPORT) {
+  const ap = airport ?? DEFAULT_AIRPORT;
+  const runway = ap?.runways?.[0] ?? ap?.runway ?? null;
+  const spawnCfg = ap ? getSpawnConfig(ap) : null;
+  const endKey = spawnCfg?.referenceEnd === 'he' ? 'he' : 'le';
+  const oppKey = endKey === 'he' ? 'le' : 'he';
+  const th = runway?.ends?.[endKey] ?? runway?.ends?.le ?? null;
+  const opp = runway?.ends?.[oppKey] ?? runway?.ends?.he ?? null;
+
+  const fieldElevFtRaw = Number.isFinite(ap?.fieldElevationFt)
+    ? ap.fieldElevationFt
+    : (Number.isFinite(ap?.elevationM) ? ap.elevationM * M_TO_FT : null);
+
+  if (
+    !runway
+    || !Number.isFinite(th?.latDeg) || !Number.isFinite(th?.lonDeg)
+    || !Number.isFinite(opp?.latDeg) || !Number.isFinite(opp?.lonDeg)
+    || !Number.isFinite(fieldElevFtRaw)
+  ) {
+    return {
+      supported: false,
+      reason: `${ap?.icao ?? 'Airport'} lacks complete runway endpoints or elevation for a visual circuit`,
+      airport: ap,
+      runwayIdent: null,
+      threshold: null,
+      runwayHeadingDeg: null,
+      fieldElevFt: null,
+      fieldElevM: null,
+      patternAltAglFt: PATTERN_ALT_AGL_FT,
+      patternAltMslFt: null,
+      waypoints: [],
+    };
+  }
+
+  const fieldElevFt = Math.round(fieldElevFtRaw);
+  const fieldElevM = fieldElevFtRaw * 0.3048;
+  const patternAltMslFt = fieldElevFt + PATTERN_ALT_AGL_FT;
+  const rwyIdent = th.ident || runway.designator?.split('/')[endKey === 'he' ? 1 : 0] || 'RWY';
+  const rwyHdg = bearingDeg(th, opp);
   const pt = (alongM, crossM) => {
     const a = projectPoint(th, rwyHdg, alongM);
     return projectPoint(a, (rwyHdg + 90) % 360, crossM);
@@ -22,55 +63,74 @@ export function buildKhafPatternRoute() {
     {
       id: 'WP1-UPWIND',
       ident: 'WP1',
-      name: 'RWY 12 Upwind / Turn Point',
+      name: `RWY ${rwyIdent} Upwind / Turn Point`,
       ...pt(2750, 0),
-      targetAltFt: 480,
+      targetAltAglFt: 410,
+      targetAltFt: fieldElevFt + 410,
       targetSpeedKt: 76,
       captureRadiusM: 450,
     },
     {
       id: 'WP2-CROSSWIND',
       ident: 'WP2',
-      name: 'Coastline Crosswind Turn',
+      name: `${ap.icao} Crosswind Turn`,
       ...pt(3400, 1450),
-      targetAltFt: 880,
+      targetAltAglFt: 810,
+      targetAltFt: fieldElevFt + 810,
       targetSpeedKt: 88,
       captureRadiusM: 480,
     },
     {
       id: 'WP3-OUTBOUND-NW',
       ident: 'WP3',
-      name: 'Downwind Coastal Leg',
+      name: `${ap.icao} Downwind Leg`,
       ...pt(-3000, 1500),
-      targetAltFt: 900,
+      targetAltAglFt: 830,
+      targetAltFt: fieldElevFt + 830,
       targetSpeedKt: 90,
       captureRadiusM: 480,
     },
     {
       id: 'WP4-FINAL-FIX',
       ident: 'WP4',
-      name: 'RWY 12 Final Intercept',
+      name: `RWY ${rwyIdent} Final Intercept`,
       ...pt(-3100, 320),
-      targetAltFt: 720,
+      targetAltAglFt: 650,
+      targetAltFt: fieldElevFt + 650,
       targetSpeedKt: 72,
       captureRadiusM: 420,
     },
   ];
 
   return {
-    airport: KHAF,
+    supported: true,
+    reason: null,
+    airport: ap,
+    runwayIdent: rwyIdent,
     threshold: th,
     runwayHeadingDeg: rwyHdg,
+    fieldElevFt,
+    fieldElevM,
+    patternAltAglFt: PATTERN_ALT_AGL_FT,
+    patternAltMslFt,
     waypoints,
   };
 }
 
+/** Backwards-compatible alias for legacy callers/tests targeting KHAF. */
+export function buildKhafPatternRoute() {
+  return buildPatternRoute(DEFAULT_AIRPORT);
+}
+
 /**
- * Populate the G1000 MFD flight plan with the KHAF pattern waypoints so the
+ * Populate the G1000 MFD flight plan with the active pattern waypoints so the
  * pilot can see the magenta route line on the moving map while flying.
  */
 export function loadPatternOnMfd(route) {
   navigation.clearPlan();
+  if (!route || route.supported === false || !route.threshold || !route.waypoints?.length) {
+    return false;
+  }
   for (const wp of route.waypoints) {
     navigation.addWaypoint({
       ident: wp.ident,
@@ -80,11 +140,12 @@ export function loadPatternOnMfd(route) {
     });
   }
   navigation.addWaypoint({
-    ident: `${route.airport.icao}12`,
-    name: 'RWY 12 Threshold',
+    ident: `${route.airport.icao}${route.runwayIdent}`,
+    name: `RWY ${route.runwayIdent} Threshold`,
     latDeg: route.threshold.latDeg,
     lonDeg: route.threshold.lonDeg,
   });
+  return true;
 }
 
 export function clearPatternFromMfd() {

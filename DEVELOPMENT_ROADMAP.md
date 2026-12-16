@@ -1,6 +1,6 @@
 # Development Roadmap
 
-**Last Reconciled:** 2026-12-14  
+**Last Reconciled:** 2026-12-16  
 **Sequencing Principle:** Ordered strictly by technical dependencies — correctness fixes and atmospheric physics before IFR radio navigation, coupled autopilot, and global multi-airport operations. Nothing currently working (`fdm.worker.js`, `electricalFuel.js`, `warnings.js`, `audioManager.js`, `checklists/`, `navigationState.js`, `InstructorPanel.jsx`, `RealTerrain.jsx`) is proposed for replacement.
 
 ---
@@ -8,7 +8,7 @@
 ## Baseline Already Achieved (Phases 0–H + Four-Zone UI + Instructor + Weather Engine)
 
 - **Core Physics & Airframe:** 120 Hz JSBSim WASM worker (`c172s` production default), KR articulated 3D exterior & cockpit, unified input/axis arbitration (`KeyO` magnetos included), battery/alternator/fuel-valve systems.
-- **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`128` regional US airports), COM1/NAV1/XPDR state.
+- **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`488` airports / `159` runways around KHAF & EGHI), COM1/NAV1/XPDR state, plus validated 4-airport Multi-Airport Phase B data foundation (`src/environment/airportCatalogue.js`: `KHAF`, `KSQL`, `KPAO`, `EGHI`).
 - **Immersion & Training:** 9 hysteresis annunciators, procedural Web Audio engine/wind/stall/flap/click voices, 9 state-verified POH checklists (53 items), four-zone symmetric HUD, and read-only instant-banner Flight Instructor.
 
 ---
@@ -72,8 +72,11 @@ Eliminate remaining active cockpit/input defects and wire real runtime atmospher
 - **Objective:** Port/adapt a clean `HDG`, `ALT`, `VS`, and `GPS NAV` two-axis autopilot into `src/navigation/autopilot.js` claiming axes strictly via `axisOwnership.js` and gated by `T.AVIONICS_ON`; add time-of-day sky lighting, cockpit panel backlighting, runway edge/PAPI lights, and dynamic fog visibility tied to weather ceiling/visibility.
 - **Dependencies:** Weather QNH/wind (Phase 1-Next) & electrical lighting circuits (Phase 2-Next).
 
-### Phase 4-Next: Global Multi-Airport Architecture & Real Surface Geometry
-- **Objective:** Replace hardcoded `KHAF` startup/rendering assumptions with chunked global OurAirports airport/runway indexing, floating-origin ECEF↔ENU rebasing (`geodeticToEnu` + EGM96 ellipsoidal alignment), non-CONUS imagery fallback (NASA GIBS / Sentinel-2 cloudless) + optional local tile cache, active `TileFlatteningPlugin` runway polygons, and JSBSim local terrain heightfield feeding for off-airport ground elevation.
+### Phase 4-Next: Multi-Airport Architecture & Real Surface Geometry (Phases B–D + Correctness Pass Complete `2026-12-16`; Remaining E–H)
+- **Delivered in Phase B (`2026-12-15`):** Normalised extensible 4-airport catalogue ([`src/environment/airportCatalogue.js`](src/environment/airportCatalogue.js)) covering `KHAF`, `KSQL`, `KPAO`, and `EGHI` with explicit `ft` (`ORTHOMETRIC_MSL`) datum, per-field `QUALITY` metadata (flagging `EGHI` runway length `DISPUTED` at `−166.4 m`), and parameterised `validate-coordinates.mjs`.
+- **Delivered in Phase C / C.1 (`2026-12-15`):** Light-theme departure Airport Selection Screen ([`AirportSelectionScreen.jsx`](src/app/AirportSelectionScreen.jsx), [`airportSelectionModel.js`](src/app/airportSelectionModel.js)) featuring pre-rendered `3d-tiles-renderer` terrain overview JPEGs (`public/images/airports/`), optional `Field details` dialog, ICAO-keyed `useSimStore` selection state + dev-only `?direct=1` bypass.
+- **Delivered in Phase D + Correctness Pass (`2026-12-15`–`2026-12-16`):** Endpoint-derived local ENU runway geometry ([`runwayGeometry.js`](src/environment/runwayGeometry.js)), centralised runway-end departure spawn ([`spawnConfig.js`](src/environment/spawnConfig.js), [`spawnPosition.js`](src/environment/spawnPosition.js)), active-airport MFD moving map ([`movingMap.js`](src/instruments/movingMap.js)), field-elevation-relative Instructor circuit ([`patternRoute.js`](src/instructor/patternRoute.js)), decoupled aerial imagery ([`imageryProvider.js`](src/environment/imageryProvider.js): `USGS NAIP` `~1 m` CONUS / `EOX Sentinel-2 2016` `s2cloudless_3857` `CC BY 4.0` `~10 m` global / shaded terrain-only fallback), and `TerrariumMeshPlugin` runway `displacementMap` flattening (`-0.15 m`), verified across `KHAF`, `KSQL`, `KPAO`, and `EGHI` (`18/18` unit + `25/25` browser correctness checks).
+- **Remaining Phases E–H:** Mid-session airport switching + JSBSim worker relocation/teardown/load-generation tokens, floating-origin ENU rebasing for long cross-country routes, global multi-runway airport dataset expansion beyond the 4 verified fields, and route-based global weather verification (Weather Stage 6).
 - **Dependencies:** Core navigation/weather phases complete.
 
 ### Phase 5-Next: Real IFR Navaids, Signal Simulation & Instrument Procedures

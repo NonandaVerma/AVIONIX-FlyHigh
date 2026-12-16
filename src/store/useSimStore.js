@@ -7,10 +7,30 @@
  * See docs/architecture/simulation-data-flow.md §2.
  */
 import { create } from 'zustand';
+import { getAirport } from '../environment/airportCatalogue.js';
+import { DEFAULT_AIRPORT } from '../environment/airports.js';
 
 export const CAMERA_MODES = ['cockpit', 'chase', 'orbit', 'free'];
 
+/**
+ * Development-only bypass (`?direct=1`) so existing KHAF regression scripts and
+ * direct cockpit debugging can enter the simulator without manual card clicks.
+ * Compiled out in production builds (`import.meta.env.DEV === false`).
+ */
+export function isDevDirectBoot() {
+  if (!import.meta.env?.DEV || typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('direct') === '1';
+}
+
+const initialDirect = isDevDirectBoot();
+
 export const useSimStore = create((set, get) => ({
+  // Pre-flight airport selection (Phase C)
+  // Stores only the stable ICAO identifier; full record is always resolved via
+  // `getAirport()` so no duplicate airport object lives in React state.
+  selectedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
+  confirmedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
+
   // Lifecycle
   status: 'loading', // loading | ready | error
   error: null,
@@ -56,6 +76,17 @@ export const useSimStore = create((set, get) => ({
   setStatus: (status, error = null) => set({ status, error }),
   setPaused: (paused) => set({ paused }),
   setFlag: (key, value) => set({ [key]: value }),
+  selectAirport: (icao) => {
+    const resolved = typeof icao === 'string' ? getAirport(icao) : null;
+    set({ selectedAirportIcao: resolved ? resolved.icao : null });
+  },
+  confirmAirport: () => {
+    const { selectedAirportIcao } = get();
+    const resolved = selectedAirportIcao ? getAirport(selectedAirportIcao) : null;
+    if (!resolved) return null;
+    set({ confirmedAirportIcao: resolved.icao });
+    return resolved;
+  },
   setControl: (key, value) =>
     set((s) => ({ controls: { ...s.controls, [key]: value } })),
   setCameraMode: (cameraMode) => set({ cameraMode }),

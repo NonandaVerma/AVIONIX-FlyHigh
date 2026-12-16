@@ -1,6 +1,6 @@
 # Current Architecture Reference
 
-**Last Reconciled:** 2026-12-14  
+**Last Reconciled:** 2026-12-16  
 **Status:** Authoritative documentation of the implemented codebase in [`src/`](src/) and [`public/`](public/). *(Supersedes early Phase 0 `Status: proposed` architecture docs in `docs/architecture/`.)*
 
 ---
@@ -8,9 +8,10 @@
 ## 1. Core Architectural Invariants
 
 1. **Worker-Authoritative Physics:** JSBSim WASM executes exclusively in a dedicated module Web Worker ([`src/simulation/workers/fdm.worker.js`](src/simulation/workers/fdm.worker.js)) at a fixed **120 Hz** (`DT = 1/120`, `MAX_CATCHUP_MS = 250 ms`). The Three.js renderer never computes physics or feeds mesh transforms back into JSBSim.
-2. **Zero Continuous Telemetry in React/Zustand:** Telemetry crosses from worker to main thread in a transferable **46-slot `Float64Array`** in SI units ([`src/simulation/telemetry.js`](src/simulation/telemetry.js)). [`SimulationClient`](src/simulation/runtime/SimulationClient.js) interpolates `latest`/`previous` snapshots into `client.current`. Renderers, gauges, checklists, audio, and the instructor read `simulation.current` via `useFrame` or timers without triggering React re-renders. [`useSimStore`](src/store/useSimStore.js) holds only UI preferences, commanded UI state, and edge-triggered discrete flags (`onGround`, `engineRunning`, `stallWarning`).
+2. **Zero Continuous Telemetry in React/Zustand:** Telemetry crosses from worker to main thread in a transferable **55-slot `Float64Array`** in SI units (46 flight/systems slots plus 9 atmosphere read-backs added by the weather engine on `2026-12-14`) ([`src/simulation/telemetry.js`](src/simulation/telemetry.js)). [`SimulationClient`](src/simulation/runtime/SimulationClient.js) interpolates `latest`/`previous` snapshots into `client.current`. Renderers, gauges, checklists, audio, and the instructor read `simulation.current` via `useFrame` or timers without triggering React re-renders. [`useSimStore`](src/store/useSimStore.js) holds only UI preferences, commanded UI state, and edge-triggered discrete flags (`onGround`, `engineRunning`, `stallWarning`).
 3. **Single Control Intent vs Actuated Telemetry:** Cockpit actuators write commands cleanly via [`aircraftControls.js`](src/controls/aircraftControls.js) → `simulation.setControls()`, while 3D surfaces, needles, and switches read back **actual** telemetry (`T.*`) where JSBSim exposes it (`ELEVATOR_POS`, `AILERON_POS`, `RUDDER_POS`, `FLAP_POS`, `THROTTLE_POS`, `MASTER_ON`, `BUS_VOLTS`, etc.).
 4. **Pure JavaScript + Zero-Cost Open Assets:** Built in standard JS/JSX with Vite, R3F, Three.js, Drei, Zustand, GSAP, `3d-tiles-renderer`, Web Audio API, and public-domain/open aviation/geospatial datasets.
+5. **ONE Renderer, and it is NOT CesiumJS:** All geospatial rendering goes through **Three.js + React Three Fiber**, with [`3d-tiles-renderer`](https://github.com/NASA-AMMOS/3DTilesRendererJS) (NASA-AMMOS, Apache-2.0) supplying the tiled-terrain engine via its R3F bindings. **CesiumJS is not a dependency and has never been one** — there is no `cesium` import anywhere in `src/`, and none in `package.json`. Cesium was evaluated in Phase 0 and deliberately rejected: running Cesium and Three.js together means two renderers that cannot occlude each other, with incompatible depth-buffer strategies ([`docs/research/feasibility-report.md`](docs/research/feasibility-report.md) §2). **Cesium ion is likewise absent**, and must stay absent — it is a metered, token-gated service. What the project *did* adopt is Cesium's open DATA FORMATS (3D Tiles, quantized-mesh), which `3d-tiles-renderer` reads without any Cesium runtime. *(Recorded explicitly because an external specification asserted CesiumJS was part of this stack; it is not, and any instruction to "preserve the CesiumJS integration" should be read as applying to `3d-tiles-renderer`.)*
 
 ---
 
@@ -50,7 +51,7 @@ src/
 │  ├─ workers/fdm.worker.js               # 120 Hz JSBSim WASM loop, systems gating, edge events
 │  ├─ systems/electricalFuel.js           # 24V batt, 28V alt (>1000 RPM), starter/avionics/fuel-valve gating
 │  ├─ systems/warnings.js                 # 9 hysteresis-latched WARNING/CAUTION conditions
-│  ├─ telemetry.js                        # 46-slot Float64Array schema T, CONTROL_DEFAULTS, TELEMETRY_SOURCES
+│  ├─ telemetry.js                        # 55-slot Float64Array schema T, CONTROL_DEFAULTS, TELEMETRY_SOURCES, ENVIRONMENT_DEFAULTS
 │  └─ runtime/SimulationClient.js         # Worker lifecycle, snapshot lerp/slerp, control queue flush
 ├─ controls/
 │  ├─ keyBindings.js                      # Physical KeyboardEvent.code maps, EXPO 0.65, AUTHORITY limits
@@ -74,14 +75,14 @@ src/
 ├─ instruments/
 │  ├─ avionicsState.js                    # Baro Kollsman (28.10–31.00 inHg), HDG/ALT bugs, proportional FD law
 │  ├─ glassDisplays.js                    # G1000-style PFD & MFD engine/map canvas renderers (original code)
-│  ├─ movingMap.js                        # Track-up local projection MFD map (ranges 1–50 NM)
+│  ├─ movingMap.js                        # Track-up local projection MFD map (ranges 1–50 NM; active airport from store)
 │  ├─ sixPack.js & dialRenderer.js        # Canvas dials for standby 3D bezels & 2D bottom InstrumentPanel
 │  ├─ InstrumentPanel.jsx & TelemetryPanel.jsx  # 2D bottom gauge strip & left-rail numeric readouts
 │  └─ redrawRate.js                       # Rate limiters (SCREEN_HZ = 20, DIAL_HZ = 15)
 ├─ navigation/
 │  ├─ geo.js                              # Spherical great-circle distance, bearing, legDeviation, wrap360
-│  ├─ navDatabase.json                    # 128 US airports & 98 runways (±1.5° around KHAF, OurAirports CC0)
-│  ├─ navigationState.js                  # searchNav(), Direct-To, multi-leg FPL, abeam+radius (900 m) sequencing
+│  ├─ navDatabase.json                    # 488 airports & 159 runways around KHAF & EGHI (OurAirports CC0)
+│  ├─ navigationState.js                  # searchNav(), Direct-To, multi-leg FPL, abeam+radius (900 m) sequencing (`__SIM_NAV_STATE` HMR-safe)
 │  └─ radioState.js                       # Bus-gated COM1/NAV1 standby tuning, transfer, octal XPDR, audio panel state
 ├─ audio/
 │  ├─ audioManager.js                     # Procedural Web Audio graph (4 buses, engine/wind/stall/flap/click/chime)
@@ -90,21 +91,27 @@ src/
 │  ├─ definitions.js                      # 9 POH-derived C172S procedures, 53 items, ACTUAL_STATE formatters
 │  └─ checklistEngine.js                  # Strict evaluator: notSimulated -> verify(ctx) -> manual ack (never overrides FAIL)
 ├─ instructor/
-│  ├─ patternRoute.js                     # KHAF RWY 12 left/right pattern waypoints (~850 ft MSL, MFD load/clear)
-│  └─ instructorEngine.js                 # Read-only CFI state machine emitting 150 ms priority HUD cues
+│  ├─ patternRoute.js                     # Active-airport visual circuit waypoints (+800 ft AGL relative to field elevation, MFD load/clear)
+│  └─ instructorEngine.js                 # Read-only CFI state machine emitting 150 ms priority HUD cues (disables cleanly if unsupported)
 ├─ environment/
-│  ├─ airports.js                         # KHAF ARP, runway 12/30 endpoints (OurAirports verified), flat 66 ft datum
-│  ├─ Airport.jsx & AirportStructures.jsx # Sky shader, 3-point lighting, 3 Cloud billboards, runway & procedural structures
-│  ├─ RealTerrain.jsx                     # 3d-tiles-renderer (AWS Terrarium z14 + USGS NAIP z16), ortho ECEF->ENU alignment
+│  ├─ airportCatalogue.js                 # Extensible 4-airport OurAirports CC0 catalogue (KHAF/KSQL/KPAO/EGHI), datum & QUALITY tags
+│  ├─ imageryProvider.js                  # Decoupled imagery selection (USGS NAIP CONUS / EOX s2cloudless_3857 2016 CC BY 4.0 / terrain-only) & probe
+│  ├─ runwayGeometry.js                   # Endpoint-derived ENU runway midpoint, vector length, and true heading calculator
+│  ├─ spawnConfig.js & spawnPosition.js   # Centralised runway-end lineup config (`le` + offset) & spherical geodesic spawn calculator
+│  ├─ airports.js                         # Exports KHAF, DEFAULT_AIRPORT=KHAF, catalogue-driven originFor() & runway-aligned startPositionFor()
+│  ├─ Airport.jsx & AirportStructures.jsx # Endpoint-placed runway strip, markings, WeatherVisuals, and procedural placeholder structures
+│  ├─ RealTerrain.jsx                     # 3d-tiles-renderer (AWS Terrarium z14 + decoupled imageryProvider), ortho ECEF->ENU, runway displacementMap flattening
 │  └─ Terrain.jsx                         # Procedural terrain fallback (toggled by KeyT or loading Suspense)
 ├─ utils/
 │  ├─ units.js                            # Single SI <-> aviation unit boundary & geodeticToEnu()
 │  └─ geoid.js                            # Parses public/geoid/egm96-15.pgm, bilinear geoidHeight() lookup
-├─ store/useSimStore.js                   # Zustand store for cameraMode, HUD panels, discrete worker flags
+├─ store/useSimStore.js                   # Zustand store for airport selection ICAOs, cameraMode, HUD panels, discrete worker flags, dev `?direct=1` check
 ├─ camera/CameraRig.jsx                   # cockpit / chase / orbit / free cameras, zoom, head-look
 ├─ devtools/FlightTestBridge.jsx          # DEV-only window.__flightTestBridge automation seam
 └─ app/
-   ├─ App.jsx & styles.css                # Four-zone HUD shell & R3F <Canvas> (logarithmicDepthBuffer: true)
+   ├─ App.jsx & styles.css                # Entry view switch (AirportSelectionScreen -> SimulatorSession) & four-zone HUD shell (`logarithmicDepthBuffer: true`)
+   ├─ AirportSelectionScreen.jsx & .css   # Phase C.1 light-theme 4-card departure picker, Field details dialog & neutral fallback
+   ├─ airportSelectionModel.js            # Pure catalogue card builder, imagery source/licence map & honest QUALITY formatters
    ├─ AnnunciatorPanel.jsx                # Left-rail live warnings + procedural audio mixer UI
    ├─ ChecklistPanel.jsx                  # Left-rail interactive checklist card (350 ms evaluation tick)
    ├─ ControlStrip.jsx & AxisControl.jsx  # Right-rail 2D sliders, detents, START/SHUT DOWN, camera selector
@@ -142,13 +149,16 @@ src/
 
 **Direction of flow is one-way and deliberate: weather is an INPUT to the flight model, never a substitute for it.** The engine reads position from JSBSim's own telemetry and writes back only `atmosphere/*` properties. It never touches position, velocity, attitude, lift or drag.
 
-1. **`weatherRuntime.js`** holds the single `WeatherEngine` instance, started from `App.jsx`. `readState()` pulls `LAT`, `LON`, `ALT_MSL`, `ALT_AGL`, `SIM_TIME`, heading and groundspeed from `simulation.current`.
+1. **`weatherRuntime.js`** holds the single `WeatherEngine` instance, started from `App.jsx` with the active catalogue airport (`startWeather({ runwayHeadingDeg, airport })`). `readState()` pulls `LAT`, `LON`, `ALT_MSL`, `ALT_AGL`, `SIM_TIME`, heading and groundspeed from `simulation.current`.
 2. **`WeatherEngine.tick()` at 1 Hz** (`ENGINE_TICK_MS`) — **never from a render frame**:
    - `GlobalWeatherGrid.ensure()` loads the four surrounding `0.5 deg` lattice nodes, plus an along-track prefetch cell when groundspeed exceeds 10 kt. Open-Meteo accepts comma-separated coordinates, so **four corners cost one HTTP request**; staying inside a cell costs **zero**.
    - `WeatherCache` enforces TTL, in-flight dedupe, stale-serve on failure, exponential backoff and an LRU bound.
+   - **Aviation weather proxy & query strategy (`/wx` — renamed `2026-12-16` from `/api/awc`):** `vite.config.js` proxies `/wx/*` to `https://aviationweather.gov/api/data/*` (both `server.proxy` and `preview.proxy` share `WEATHER_PROXY`) so `User-Agent` and same-origin headers work without CORS. Renaming from `/api/awc` avoids common ad/privacy blocker `/api/` path heuristics. Within `DEPARTURE_METAR_RADIUS_M` (`25 km`) of the active departure airport, `_nearestApplicableMetar()` queries `/wx/metar?ids=<ICAO>&format=json` (`~350–440 B`, `12 s` timeout). Beyond `25 km`—or if `ids=` returns no fresh in-range station (e.g. a field closed overnight)—it falls back to `/wx/metar?bbox=...&format=json&hours=2` (`~13–14 KB`, `20 s` timeout). On cold start, a single transient timeout performs one immediate retry before entering cache backoff; non-timeout errors (`HTTP 403` / `429` / blocked network errors) surface immediately and distinguish browser-extension interception from confirmed upstream NOAA firewall 403s.
    - `weatherInterpolator.evaluate()` resolves **temporal first (per corner), then vertical (per corner), then horizontal**. That order matters: blending horizontally first would average profiles whose pressure levels sit at different altitudes, smearing the vertical structure before it is used.
    - A nearby METAR (within `50 km` and `2 h`) is blended into the surface layer with a weight that falls to zero at that distance and at `600 m` AGL. The **QNH is taken outright**, because an altimeter setting is sea-level-reduced and valid over a wide area by construction.
    - `weatherHazards.assessHazards()` classifies every hazard as `ISSUED`, `MODELLED` or `DERIVED`.
+   - **Reported cloud base vs visual-only render altitude:** Reported `cloud.baseMslM` and `ceilingMslM` come strictly from the model's own per-level cloud cover — the lowest of **9 pressure levels** (1000/975/950/925/900/850/700/600/500 hPa) carrying at least `SIGNIFICANT_COVER_THRESHOLD` (0.25), overridden by METAR layers when present. When neither meets the threshold, `baseMslM` stays **null and the panel shows a dash**, preserving ceiling honesty (`lclHeightM` stays retired). Separately, `visualBaseMslM` (`VISUAL_COVER_THRESHOLD = 0.05`) and `visualCloudRenderBaseMsl()` derive a **visual-only** render height (`cloudRenderBaseMslM`) with documented layer-band AGL fallbacks (`900 / 2800 / 5500 m` AGL) so 3D cloud decks always render whenever `cloudCover >= 0.08`.
+   - **Observation status** is always reported (`snapshot.observation`): `APPLIED`, `UNREACHABLE`, `NO_STATION`, `TOO_FAR`, `TOO_OLD`, `NOT_NOW`, `DISABLED` or `NO_MODEL`. A missing observation is the single most important thing the panel can say, because it is exactly when the remaining values are least trustworthy.
 3. **Output A — JSBSim** (`simulation.setEnvironment()` -> worker `environment` message, rate-limited to 2 Hz): wind N/E/D in ft/s local NED, `delta-T` in Rankine, `P-sl-psf`, `RH`, and milspec turbulence type/severity/reference wind. Wind, temperature and pressure are **slew-limited** (`WIND_SLEW_MS2` etc.) so a grid-cell crossing is a meteorological transition rather than a step JSBSim would read as a gust.
 4. **Output B — Visuals** (`WeatherVisuals.jsx`): continuous values (fog colour/distances, light intensities) are eased **in place inside `useFrame` with no React involvement**; discrete values (cloud deck count, sky shader parameters) use React state gated on a **quantised signature**, so a flight costs a handful of re-renders rather than thousands.
 5. **Output C/D — Panel & Instructor:** `WeatherPanel.jsx` uses the established rAF-and-refs pattern. `weatherAdvisor.js` runs on the Instructor Panel's existing 150 ms tick but writes to its **own slot** — weather advice can never displace a time-critical flight cue such as "rotate".
@@ -161,9 +171,9 @@ src/
 
 ## 4. Coordinate Systems & Geospatial Alignment
 
-- **World Frame:** Three.js right-handed **ENU** centered at `KHAF` ARP (`37.513401° N, -122.500999° W`, `66 ft` = `20.12 m` orthometric), mapped as `x = East`, `y = Up`, `z = South` (`-z = North`).
+- **Phase C/D Entry, Runway Geometry & Spawn Frame:** On load (including production `vite preview`, which compiles out dev query flags), `App` renders [`AirportSelectionScreen`](src/app/AirportSelectionScreen.jsx) until a user selects an airport (`useSimStore.selectedAirportIcao`) and confirms (`confirmedAirportIcao`). `App` resolves `getAirport()` and mounts `<SimulatorSession selectedAirport={confirmedAirport} />`. `SimulatorSession` establishes the Three.js right-handed **ENU** frame (`x = East`, `y = Up`, `z = South`) at `origin = originFor(airport)` (`airport.latDeg`, `airport.lonDeg`, `airport.fieldElevationFt` orthometric MSL) for `<RealTerrain>`, `<Airport>`, `<Aircraft>`, and `<FlightTestBridge>`. [`computeRunwayGeometry()`](src/environment/runwayGeometry.js) transforms `ends.le` and `ends.he` into ENU, places the runway strip at `centerEnu`, sets its span to endpoint distance (never `EGHI`'s disputed scalar), and aligns local `-Z` to `le -> he`. [`startPositionFor()`](src/environment/airports.js) delegates to [`computeAirportSpawn()`](src/environment/spawnPosition.js) + [`AIRPORT_SPAWN_CONFIG`](src/environment/spawnConfig.js) (`le` + `60 m`/`50 m` along `bearingDeg(le, he)`, `quality: DERIVED`) and passes `{ latDeg, lonDeg, fieldElevationFt, runwayHeadingDeg }` into `simulation.start()` so JSBSim and Three.js start on matching runway coordinates. In DEV only (`import.meta.env.DEV`), `/?direct=1` bypasses selection straight into `KHAF`. Mid-session airport switching is not implemented.
 - **JSBSim → World:** [`geodeticToEnu()`](src/utils/units.js#L55-L63) converts geodetic lat/lon/MSL altitude to local ENU metres using equirectangular tangent approximation (`EARTH_RADIUS_M = 6378137`).
-- **3D Tiles Terrain:** [`RealTerrain.jsx`](src/environment/RealTerrain.jsx#L88-L140) computes `toThree * inverse(getEastNorthUpFrame(lat, lon, orthometricM))` so AWS Terrarium orthometric elevations align consistently with JSBSim's `ic/terrain-elevation-ft = 66` and the flat runway plane at `y = 0` (`1.91 m` measured airport offset). `public/geoid/egm96-15.pgm` is loaded and logged (`N = -32.640 m` at KHAF) ready for future true-ellipsoid multi-airport/ECEF transition.
+- **3D Tiles Terrain & Runway Flattening:** [`RealTerrain.jsx`](src/environment/RealTerrain.jsx) computes `toThree * inverse(getEastNorthUpFrame(lat, lon, orthometricM))` so AWS Terrarium orthometric elevations align with JSBSim's field elevation and flat runway plane at `y = 0`. Aerial imagery is selected independently of elevation via [`imageryProvider.js`](src/environment/imageryProvider.js) (`USGS NAIP` `~1 m` inside CONUS; verified `EOX Sentinel-2 2016` `s2cloudless_3857` `CC BY 4.0` `~10 m` outside CONUS after probing WMTS capabilities, or shaded terrain-only fallback on probe failure). Because `TerrariumMeshPlugin` stores mesh vertices at `0 m` ellipsoid height and applies elevation via a GPU `displacementMap` (`Float32Array` `grid`) + `sampleGrid()` raycaster (rendering `TileFlatteningPlugin`'s CPU vertex mutations ineffective against DEM bumps), `RunwayFlattening` directly clamps overlapping `displacementMap` texels inside a `>= ±65 m` corridor with a `30 m` cosine shoulder down to `<= fieldElevationM - 0.15 m`. `public/geoid/egm96-15.pgm` is loaded and logged (`N = -32.640 m` at `KHAF`, `+46.685 m` at `EGHI`) ready for future true-ellipsoid ECEF transitions.
 
 ---
 
