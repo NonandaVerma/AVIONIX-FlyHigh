@@ -23,7 +23,7 @@ import { computeAirportSpawn } from '../../src/environment/spawnPosition.js';
 import { AIRPORT_SPAWN_CONFIG } from '../../src/environment/spawnConfig.js';
 import { distanceMeters } from '../../src/navigation/geo.js';
 
-const CYCLE = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'KHAF'];
+const CYCLE = ['KHAF', 'KSQL', 'KPAO', 'OMDB', 'EGHI', 'KHAF'];
 const R2D = 180 / Math.PI;
 const M_TO_FT = 1 / 0.3048;
 
@@ -90,10 +90,23 @@ async function verifyLegState(page, icao, prevIcao) {
     const terrain = window.__terrainStats?.() ?? null;
     const storeState = window.__store.getState();
 
-    // Sample MFD canvas & Instructor plan
+    // Sample MFD canvas & Instructor plan & all runways
     let runwayGroup = null;
+    const allRunwayMeshes = [];
     window.__r3fScene.traverse((o) => {
       if (o.name === 'airport-runway-group') runwayGroup = o;
+      if (o.isMesh && o.geometry?.type === 'PlaneGeometry' && o.parent?.name?.startsWith('airport-runway')) {
+        const p = o.geometry.parameters;
+        if (p.width >= 15 && p.height >= 500) {
+          allRunwayMeshes.push({
+            parentName: o.parent.name,
+            width: +p.width.toFixed(1),
+            length: +p.height.toFixed(1),
+            x: +o.parent.position.x.toFixed(1),
+            z: +o.parent.position.z.toFixed(1),
+          });
+        }
+      }
     });
 
     const pfd = window.__glassDisplays?.pfd?.canvas;
@@ -115,6 +128,7 @@ async function verifyLegState(page, icao, prevIcao) {
           rotY: +runwayGroup.rotation.y.toFixed(4),
         }
         : null,
+      allRunwayMeshes,
       counts,
       mem,
       terrain,
@@ -137,7 +151,7 @@ async function verifyLegState(page, icao, prevIcao) {
   await page.locator('.instructor-panel button', { hasText: 'stop' }).click();
 
   const spawnDistM = distanceMeters({ latDeg: data.latDeg, lonDeg: data.lonDeg }, expectedSpawn);
-  const wxDistKm = distanceMeters({ latDeg: data.wxLat, lonDeg: data.wxLon }, ap) / 1000;
+  const wxDistKm = distanceMeters({ latDeg: data.wxLat, lonDeg: data.wxLon }, expectedSpawn) / 1000;
   const expectedElevM = ap.fieldElevationFt * 0.3048;
 
   check(`[${icao}] JSBSim position & heading match new spawn`,
@@ -158,7 +172,14 @@ async function verifyLegState(page, icao, prevIcao) {
     data.counts.runwayGroups === 1 && data.counts.structureGroups === 1 && data.counts.tilesGroups <= 1,
     JSON.stringify(data.counts));
 
-  const expectedImg = icao === 'EGHI' ? 'eox-s2-2016' : 'usgs-naip';
+  if (ap.runways.length > 1) {
+    check(`[${icao}] all ${ap.runways.length} parallel runways rendered at full paved lengths`,
+      data.allRunwayMeshes.length === ap.runways.length
+      && data.allRunwayMeshes.every((r) => r.length > 4300),
+      JSON.stringify(data.allRunwayMeshes));
+  }
+
+  const expectedImg = ap.country === 'US' ? 'usgs-naip' : 'eox-s2-2016';
   check(`[${icao}] terrain tiles active with expected provider`,
     data.terrain != null && data.terrain.terrainMeshes >= 1 && data.terrain.imageryProvider?.id === expectedImg,
     `meshes=${data.terrain?.terrainMeshes}, imagery=${data.terrain?.imageryProvider?.id}`);
@@ -259,7 +280,7 @@ try {
   const monoTex = texSeq.slice(1).every((v, i) => v > texSeq[i]);
   const khafStart = memoryRows[0];
   const khafEnd = memoryRows.at(-1);
-  check('renderer.info.memory does not grow monotonically across KHAF->KSQL->KPAO->EGHI->KHAF',
+  check('renderer.info.memory does not grow monotonically across KHAF->KSQL->KPAO->OMDB->EGHI->KHAF',
     !(monoGeom && monoTex) && Math.abs(khafEnd.geometries - khafStart.geometries) <= 45,
     `geometries=[${geomSeq.join(', ')}] textures=[${texSeq.join(', ')}]`);
 

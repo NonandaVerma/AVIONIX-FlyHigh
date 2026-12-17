@@ -18,16 +18,16 @@ import {
 } from '../../../src/app/airportSelectionModel.js';
 import { useSimStore } from '../../../src/store/useSimStore.js';
 
-test('buildAirportCards loads all four catalogue airports with zero duplication', () => {
+test('buildAirportCards loads all five catalogue airports with zero duplication', () => {
   const catalogue = listAirports();
   const cards = buildAirportCards();
 
   assert.equal(cards.length, catalogue.length);
-  assert.equal(cards.length, 4);
+  assert.equal(cards.length, 5);
 
   const icaos = cards.map((c) => c.icao);
-  assert.equal(new Set(icaos).size, 4);
-  assert.deepEqual(icaos, ['KHAF', 'KSQL', 'KPAO', 'EGHI']);
+  assert.equal(new Set(icaos).size, 5);
+  assert.deepEqual(icaos, ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB']);
 
   for (const card of cards) {
     const src = getAirport(card.icao);
@@ -40,6 +40,12 @@ test('buildAirportCards loads all four catalogue airports with zero duplication'
     assert.ok(card.imagery?.license);
     assert.equal(card.record, src);
   }
+
+  const omdb = cards.find((c) => c.icao === 'OMDB');
+  assert.equal(omdb.locationText, 'Dubai, United Arab Emirates');
+  assert.equal(omdb.runwayCount, 2);
+  assert.ok(omdb.runwayIdent.includes('12L/30R'));
+  assert.match(omdb.imagery.license, /CC BY 4\.0/);
 });
 
 test('EGHI disputed length is honestly presented and never promoted to PUBLISHED', () => {

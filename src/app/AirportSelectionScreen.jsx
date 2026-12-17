@@ -88,8 +88,12 @@ function AirportDetailsModal({ card, onClose }) {
             <dd>{card.elevation.detailText}</dd>
           </div>
           <div className="details-row">
-            <dt>Primary Runway</dt>
-            <dd>{card.runwayDesignator} ({card.runwayCount} published record)</dd>
+            <dt>{card.runwayCount > 1 ? 'Published Runways' : 'Primary Runway'}</dt>
+            <dd>
+              {card.runwayCount > 1
+                ? `${card.allRunwaysSummary} (${card.runwayCount} published records)`
+                : `${card.runwayDesignator} (${card.runwayCount} published record)`}
+            </dd>
           </div>
           <div className="details-row">
             <dt>Dimensions</dt>
@@ -108,7 +112,10 @@ function AirportDetailsModal({ card, onClose }) {
           </div>
           <div className="details-row">
             <dt>Displaced Thresholds</dt>
-            <dd>{dispText}</dd>
+            <dd>
+              {dispText}
+              {card.endpointConvention ? ` (${card.endpointConvention})` : ''}
+            </dd>
           </div>
           <div className="details-row">
             <dt>Data Quality Status</dt>

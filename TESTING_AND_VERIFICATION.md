@@ -1,7 +1,26 @@
 # Testing & Verification Ledger
 
-**Last Reconciled:** 2026-12-16  
+**Last Reconciled:** 2026-12-17  
 **Policy:** Automated tests and developer manual confirmations are tracked strictly separately. Never cite an outdated test run as current if newer code edits occurred, and never present manual confirmation as an automated regression pass.
+
+---
+
+## 0F. OMDB Multi-Runway & Displaced-Threshold Addition (Verified `2026-12-17`)
+
+*Executed AFTER adding `OMDB` (`12L/30R` + `12R/30L`), `ENDPOINT_CONVENTION` detection, multi-runway `RunwayFlattening` / `Airport.jsx` / `movingMap.js`, `navDatabase.json` rebuild (`CENTRE_IDENTS: KHAF, EGHI, OMDB`), and `public/images/airports/omdb.jpg`:*
+
+| Command / Suite | Measured Result (`2026-12-17`) | What Was Verified |
+|---|---|---|
+| `node node_modules/vite/bin/vite.js build` | **EXIT 0** (`674` modules, `559 ms`) | Production bundle compiled cleanly with `omdb.jpg` & updated nav DB |
+| `npm run test:airport` | **PASSED (22/22)** *(0 failed, `154.1 ms`)* | Catalogue + `ENDPOINT_CONVENTION` detection (`PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `EGHI` `DISPUTED`), dual parallel runways (`12L/30R` `4353 m` / `12R/30L` `4449 m`), `12L` deterministic spawn & `12R` override, 5-card selection UI, stale lifecycle guards |
+| `npm run test:weather` | **PASSED (113/113)** *(0 failed, `404.4 ms`)* | Offline weather engine + JSBSim suites unchanged |
+| `node scripts/validate-coordinates.mjs` | **ALL CHECKS PASSED** (`5` airports) | Confirmed convention arithmetic across `KHAF` (`+1.2 m`), `KSQL` (`-2.4 m`), `KPAO` (`+0.3 m`), `EGHI` (`DISPUTED` `-166.4 m` raw / `+115.5 m` disp-adj), and `OMDB` `12L/30R` (`-2.1 m` eff) & `12R/30L` (`-1.4 m` eff) |
+| [`scripts/airport-test/verify-airport-selection.mjs`](scripts/airport-test/verify-airport-selection.mjs) | **PASSED (25/25)** *(0 failed)* | All 5 cards + `800x450` thumbnails, `OMDB` Field Details (both runways, `DISPLACED_THRESHOLDS`, `CC BY 4.0`), responsive layouts & preview `?direct=1` rejection |
+| [`scripts/airport-test/verify-multi-airport-spawn.mjs`](scripts/airport-test/verify-multi-airport-spawn.mjs) | **PASSED (31/31)** *(0 failed)* | All 5 airports initial spawn (`OMDB` `12L` `dist=0.01 m`, `hdg=121.51°T`, `MSL=20.24 m`), both `OMDB` runways rendered at true geodetic offsets (`4353 m` / `4449.5 m`), zero page/app errors |
+| [`scripts/airport-test/verify-multi-airport-correctness.mjs`](scripts/airport-test/verify-multi-airport-correctness.mjs) | **PASSED (32/32)** *(0 failed)* | All 5 airports imagery (`OMDB` `eox-s2-2016`, `108` EOX tiles, `0` NAIP 404s), runway DEM raycast below `y = 0` (`OMDB` `-13.9..-17.0 m` reflecting Terrarium coastal ground ~3–5 m MSL vs `62 ft` ARP), MFD & Instructor (`OMDB` / `OMDB12L`) |
+| [`scripts/airport-test/verify-airport-switching.mjs`](scripts/airport-test/verify-airport-switching.mjs) | **PASSED (58/58)** *(0 failed)* | Full cycle `KHAF -> KSQL -> KPAO -> OMDB -> EGHI -> KHAF` (`OMDB` live METAR `11 min`, both runways, preserved `cameraMode`/`mapRangeNm`, `renderer.info` `geometries=[376,350,334,736,395,391]` disposing cleanly after `OMDB`, `textures=[52,59,53,54,50,58]`) + `KSQL -> EGHI` race test |
+| `npm run test:weather:ui` / `live` / `global` | **PASSED (20/20 · 27/27 · 23/23)** | Weather panel, live `KHAF` + JSBSim coupling, 8-site global coverage |
+| [`scripts/verify-controls.mjs`](scripts/verify-controls.mjs) | **UNMODIFIED (`KNOWN ISSUE`)** | Pre-existing `TimeoutError` at line 24 (`window.__cockpitControls?.throttle` inside dead `!KR_COCKPIT` branch `Cockpit.jsx:615-642`) |
 
 ---
 

@@ -40,7 +40,7 @@ import { TerrariumMeshPlugin, XYZTilesOverlay } from '3d-tiles-renderer/plugins'
 import { WGS84_ELLIPSOID } from '3d-tiles-renderer';
 import { loadGeoid, geoidHeight, isGeoidLoaded } from '../utils/geoid.js';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
-import { computeRunwayGeometry } from './runwayGeometry.js';
+import { computeRunwaysGeometry } from './runwayGeometry.js';
 import { IMAGERY_PROVIDERS, selectImageryProvider, probeImageryProvider } from './imageryProvider.js';
 import { useSimStore } from '../store/useSimStore.js';
 
@@ -244,11 +244,11 @@ function RunwayFlattening({ airport, frame }) {
   const tiles = useContext(TilesRendererContext);
   const patchedTilesRef = useRef(new WeakMap());
 
-  const rwySpec = useMemo(() => {
+  const rwySpecs = useMemo(() => {
     try {
-      const g = computeRunwayGeometry(airport, originFor(airport));
+      const geoms = computeRunwaysGeometry(airport, originFor(airport));
       const flatMslM = (airport.fieldElevationFt ?? 0) * 0.3048 + RUNWAY_FLATTEN_OFFSET_M;
-      return {
+      return geoms.map((g) => ({
         cx: g.centerEnu.x,
         cz: g.centerEnu.z,
         sinH: Math.sin(g.headingRad),
@@ -256,23 +256,20 @@ function RunwayFlattening({ airport, frame }) {
         halfW: Math.max(g.widthM / 2 + 55, RUNWAY_PAD_SHOULDER_M),
         halfL: g.lengthM / 2 + RUNWAY_PAD_END_M,
         flatMslM,
-      };
+      }));
     } catch {
       return null;
     }
   }, [airport]);
 
   useFrame(() => {
-    if (!tiles || !frame || !rwySpec) return;
+    if (!tiles || !frame || !rwySpecs?.length) return;
 
     const toScene = new THREE.Matrix4();
     const p00 = new THREE.Vector3();
     const p10 = new THREE.Vector3();
     const p01 = new THREE.Vector3();
     const p11 = new THREE.Vector3();
-
-    const maxHalfW = rwySpec.halfW + RUNWAY_FEATHER_M;
-    const maxHalfL = rwySpec.halfL + RUNWAY_FEATHER_M;
 
     tiles.visibleTiles?.forEach((tile) => {
       const scene = tile.engineData?.scene;
@@ -306,22 +303,27 @@ function RunwayFlattening({ airport, frame }) {
         p01.fromBufferAttribute(pos, i01).applyMatrix4(toScene);
         p11.fromBufferAttribute(pos, i11).applyMatrix4(toScene);
 
-        // Quick runway-local AABB overlap rejection across tile corners
-        let minAl = Infinity;
-        let maxAl = -Infinity;
-        let minAc = Infinity;
-        let maxAc = -Infinity;
-        for (const p of [p00, p10, p01, p11]) {
-          const dx = p.x - rwySpec.cx;
-          const dz = p.z - rwySpec.cz;
-          const al = dx * rwySpec.sinH - dz * rwySpec.cosH;
-          const ac = dx * rwySpec.cosH + dz * rwySpec.sinH;
-          if (al < minAl) minAl = al;
-          if (al > maxAl) maxAl = al;
-          if (ac < minAc) minAc = ac;
-          if (ac > maxAc) maxAc = ac;
-        }
-        if (maxAl < -maxHalfL || minAl > maxHalfL || maxAc < -maxHalfW || minAc > maxHalfW) {
+        // Quick runway-local AABB overlap rejection across tile corners for ANY runway
+        const matchingSpecs = rwySpecs.filter((spec) => {
+          const maxHalfW = spec.halfW + RUNWAY_FEATHER_M;
+          const maxHalfL = spec.halfL + RUNWAY_FEATHER_M;
+          let minAl = Infinity;
+          let maxAl = -Infinity;
+          let minAc = Infinity;
+          let maxAc = -Infinity;
+          for (const p of [p00, p10, p01, p11]) {
+            const dx = p.x - spec.cx;
+            const dz = p.z - spec.cz;
+            const al = dx * spec.sinH - dz * spec.cosH;
+            const ac = dx * spec.cosH + dz * spec.sinH;
+            if (al < minAl) minAl = al;
+            if (al > maxAl) maxAl = al;
+            if (ac < minAc) minAc = ac;
+            if (ac > maxAc) maxAc = ac;
+          }
+          return !(maxAl < -maxHalfL || minAl > maxHalfL || maxAc < -maxHalfW || minAc > maxHalfW);
+        });
+        if (matchingSpecs.length === 0) {
           patchedTilesRef.current.set(mesh, disp.version);
           return;
         }
@@ -360,24 +362,33 @@ function RunwayFlattening({ airport, frame }) {
             if (s < -0.03 || s > 1.03) continue;
             const ex = leftX + (rightX - leftX) * s;
             const ez = leftZ + (rightZ - leftZ) * s;
-            const dx = ex - rwySpec.cx;
-            const dz = ez - rwySpec.cz;
-            const al = dx * rwySpec.sinH - dz * rwySpec.cosH;
-            const ac = dx * rwySpec.cosH + dz * rwySpec.sinH;
 
-            const dAc = Math.max(0, Math.abs(ac) - rwySpec.halfW);
-            const dAl = Math.max(0, Math.abs(al) - rwySpec.halfL);
-            const distOut = Math.hypot(dAc, dAl);
-            if (distOut >= RUNWAY_FEATHER_M) continue;
+            let maxAlpha = 0;
+            let targetFlatM = Infinity;
+            for (const spec of matchingSpecs) {
+              const dx = ex - spec.cx;
+              const dz = ez - spec.cz;
+              const al = dx * spec.sinH - dz * spec.cosH;
+              const ac = dx * spec.cosH + dz * spec.sinH;
+              const dAc = Math.max(0, Math.abs(ac) - spec.halfW);
+              const dAl = Math.max(0, Math.abs(al) - spec.halfL);
+              const distOut = Math.hypot(dAc, dAl);
+              if (distOut >= RUNWAY_FEATHER_M) continue;
+              const alpha = distOut === 0
+                ? 1
+                : 0.5 * (1 + Math.cos((Math.PI * distOut) / RUNWAY_FEATHER_M));
+              if (alpha > maxAlpha) {
+                maxAlpha = alpha;
+                targetFlatM = spec.flatMslM;
+              }
+            }
+            if (maxAlpha <= 0) continue;
 
             const idx = py * pw + px;
             const rawM = data[idx];
-            if (!(rawM > rwySpec.flatMslM)) continue;
+            if (!(rawM > targetFlatM)) continue;
 
-            const alpha = distOut === 0
-              ? 1
-              : 0.5 * (1 + Math.cos((Math.PI * distOut) / RUNWAY_FEATHER_M));
-            const nextM = rawM * (1 - alpha) + rwySpec.flatMslM * alpha;
+            const nextM = rawM * (1 - maxAlpha) + targetFlatM * maxAlpha;
             if (nextM < rawM - 1e-4) {
               data[idx] = nextM;
               dirty = true;

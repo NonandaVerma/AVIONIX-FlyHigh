@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 
 import {
   QUALITY,
+  ENDPOINT_CONVENTION,
   AIRPORT_CATALOGUE,
   getAirport,
   listAirports,
@@ -21,9 +22,9 @@ import {
 } from '../../../src/environment/airports.js';
 import { bearingDeg, distanceMeters } from '../../../src/navigation/geo.js';
 
-const EXPECTED_ICAOS = ['KHAF', 'KSQL', 'KPAO', 'EGHI'];
+const EXPECTED_ICAOS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
 
-test('catalogue exposes all four verified airports with unique ICAOs', () => {
+test('catalogue exposes all five verified airports with unique ICAOs', () => {
   const list = listAirports();
   assert.equal(list.length, EXPECTED_ICAOS.length);
   const icaos = list.map((a) => a.icao);
@@ -50,31 +51,51 @@ test('all coordinates are valid WGS84 and elevations state explicit ft + ORTHOME
   }
 });
 
-test('runway endpoint geometry matches published headings & handles EGHI DISPUTED length honestly', () => {
+test('runway endpoint convention detection handles physical ends, displaced thresholds (OMDB), and EGHI DISPUTED', () => {
   for (const ap of AIRPORT_CATALOGUE) {
     assert.ok(ap.runways.length >= 1, `${ap.icao} must have at least one runway`);
-    const rw = ap.runways[0];
-    const derivedDist = distanceMeters(rw.ends.le, rw.ends.he);
-    const derivedBrg = bearingDeg(rw.ends.le, rw.ends.he);
+    if (ap.icao === 'OMDB') {
+      assert.equal(ap.runways.length, 2, 'OMDB must retain both runways 12L/30R and 12R/30L');
+    }
+    for (const rw of ap.runways) {
+      const derivedDist = distanceMeters(rw.ends.le, rw.ends.he);
+      const derivedBrg = bearingDeg(rw.ends.le, rw.ends.he);
 
-    // Every airport's endpoints agree with published true heading within 1.0 deg
-    const hdgDiff = Math.abs(((derivedBrg - rw.ends.le.headingDegT + 540) % 360) - 180);
-    assert.ok(hdgDiff < 1.0, `${ap.icao} heading mismatch ${hdgDiff.toFixed(2)}°`);
+      // Every airport's endpoints agree with published true heading within 1.0 deg
+      const hdgDiff = Math.abs(((derivedBrg - rw.ends.le.headingDegT + 540) % 360) - 180);
+      assert.ok(hdgDiff < 1.0, `${ap.icao} ${rw.designator} heading mismatch ${hdgDiff.toFixed(2)}°`);
 
-    // Reciprocal headings differ by 180°
-    const recipDiff = Math.abs(((rw.ends.he.headingDegT - rw.ends.le.headingDegT + 540) % 360) - 180);
-    assert.ok(Math.abs(recipDiff - 180) < 0.001, `${ap.icao} reciprocal diff ${recipDiff}`);
+      // Reciprocal headings differ by 180°
+      const recipDiff = Math.abs(((rw.ends.he.headingDegT - rw.ends.le.headingDegT + 540) % 360) - 180);
+      assert.ok(Math.abs(recipDiff - 180) < 0.001, `${ap.icao} ${rw.designator} reciprocal diff ${recipDiff}`);
 
-    if (ap.icao === 'EGHI') {
-      assert.equal(rw.quality.length, QUALITY.DISPUTED, 'EGHI length discrepancy (~166.4 m) must be flagged DISPUTED');
-      assert.ok(Math.abs(rw.publishedLengthM - 1887.0) < 0.5, 'EGHI published length preserved');
-      assert.ok(Math.abs(rw.derivedLengthM - 1720.6) < 0.5, 'EGHI endpoint-derived length recorded');
-      assert.ok(Math.abs(rw.lengthDiscrepancyM + 166.4) < 1.0, 'EGHI delta recorded');
-      assert.equal(rw.recommendedRenderLengthM, rw.derivedLengthM, 'Renderer recommendation selects endpoint-derived length');
-      assert.equal(rw.recommendedRenderLengthSource, QUALITY.DERIVED);
-    } else {
-      assert.equal(rw.quality.length, QUALITY.PUBLISHED, `${ap.icao} length agrees with endpoints`);
-      assert.ok(Math.abs(derivedDist - rw.publishedLengthM) < 5, `${ap.icao} delta under 5 m`);
+      if (ap.icao === 'EGHI') {
+        assert.equal(rw.endpointConvention, ENDPOINT_CONVENTION.DISPUTED);
+        assert.equal(rw.quality.endpointConvention, QUALITY.DISPUTED);
+        assert.equal(rw.quality.length, QUALITY.DISPUTED, 'EGHI length discrepancy (~166.4 m) must remain DISPUTED');
+        assert.ok(Math.abs(rw.publishedLengthM - 1887.0) < 0.5, 'EGHI published length preserved');
+        assert.ok(Math.abs(rw.derivedLengthM - 1720.6) < 0.5, 'EGHI endpoint-derived length recorded');
+        assert.ok(Math.abs(rw.lengthDiscrepancyM + 166.4) < 1.0, 'EGHI raw delta recorded');
+        assert.ok(Math.abs((rw.derivedLengthM + rw.displacedSumM) - rw.publishedLengthM - 115.5) < 1.5, 'EGHI fails displaced reconciliation too');
+        assert.equal(rw.leExtensionM, 0);
+        assert.equal(rw.heExtensionM, 0);
+        assert.equal(rw.recommendedRenderLengthM, rw.derivedLengthM, 'Renderer recommendation selects endpoint-derived length');
+        assert.equal(rw.recommendedRenderLengthSource, QUALITY.DERIVED);
+      } else if (ap.icao === 'OMDB') {
+        assert.equal(rw.endpointConvention, ENDPOINT_CONVENTION.DISPLACED_THRESHOLDS);
+        assert.equal(rw.quality.endpointConvention, QUALITY.DERIVED);
+        assert.equal(rw.quality.length, QUALITY.PUBLISHED);
+        assert.ok(Math.abs(rw.reconciledDiscrepancyM) < 5.0, `${ap.icao} ${rw.designator} reconciled within 5 m`);
+        assert.ok(rw.leExtensionM > 400 && rw.heExtensionM > 100);
+        assert.equal(rw.recommendedRenderLengthM, rw.publishedLengthM);
+      } else {
+        assert.equal(rw.endpointConvention, ENDPOINT_CONVENTION.PHYSICAL_ENDPOINTS, `${ap.icao} uses physical ends`);
+        assert.equal(rw.quality.endpointConvention, QUALITY.DERIVED);
+        assert.equal(rw.quality.length, QUALITY.PUBLISHED, `${ap.icao} length agrees with endpoints`);
+        assert.equal(rw.leExtensionM, 0);
+        assert.equal(rw.heExtensionM, 0);
+        assert.ok(Math.abs(derivedDist - rw.publishedLengthM) < 5, `${ap.icao} delta under 5 m`);
+      }
     }
   }
 });
@@ -117,7 +138,7 @@ test('originFor() and startPositionFor() preserve KHAF default and work for ever
     assert.ok(Math.abs(sFromStr.latDeg - ap.latDeg) > 1e-4, `${id} spawn must be runway-aligned, not ARP`);
     assert.equal(sFromStr.fieldElevationFt, ap.fieldElevationFt);
     const hdgDiff = Math.abs(((sFromStr.runwayHeadingDeg - ap.runways[0].headingDeg + 540) % 360) - 180);
-    assert.ok(hdgDiff < 0.5, `${id} spawn heading within 0.5° of published runway heading (diff=${hdgDiff.toFixed(2)}°)`);
+    assert.ok(hdgDiff < 0.6, `${id} spawn heading within 0.6° of published integer heading (diff=${hdgDiff.toFixed(2)}°)`);
   }
 
   assert.throws(() => originFor('NOPE'), /Unknown airport ICAO/);

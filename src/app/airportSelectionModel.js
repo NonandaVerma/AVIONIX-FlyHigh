@@ -26,6 +26,7 @@ const US_STATES = Object.freeze({
 const COUNTRY_NAMES = Object.freeze({
   US: 'USA',
   GB: 'United Kingdom',
+  AE: 'United Arab Emirates',
 });
 
 /**
@@ -58,6 +59,12 @@ export const AIRPORT_IMAGERY = Object.freeze({
     source: 'AWS Terrarium DEM + EOX Sentinel-2 cloudless 2024',
     license: 'CC BY-NC-SA 4.0 (EOX IT Services GmbH / Copernicus Sentinel 2024)',
   }),
+  OMDB: Object.freeze({
+    src: '/images/airports/omdb.jpg',
+    type: '3D geographical terrain render',
+    source: 'AWS Terrarium DEM + EOX Sentinel-2 cloudless 2016',
+    license: 'CC BY 4.0 (EOX IT Services GmbH / Copernicus Sentinel 2016)',
+  }),
 });
 
 export function formatSurface(code) {
@@ -73,7 +80,8 @@ export function formatCoord(deg, posHemisphere, negHemisphere) {
 }
 
 export function formatLocation(airport) {
-  const regionName = airport.region ? (US_STATES[airport.region] || (airport.country === 'GB' ? null : airport.region)) : null;
+  const omitRegion = airport.country === 'GB' || airport.country === 'AE';
+  const regionName = airport.region ? (US_STATES[airport.region] || (omitRegion ? null : airport.region)) : null;
   const countryName = airport.country ? (COUNTRY_NAMES[airport.country] || airport.country) : null;
   const parts = [airport.municipality, regionName, countryName].filter(Boolean);
   return parts.length ? parts.join(', ') : 'Location unrecorded';
@@ -225,8 +233,18 @@ export function buildAirportCards() {
       locationText: formatLocation(airport),
       coordsText: `${formatCoord(airport.latDeg, 'N', 'S')}, ${formatCoord(airport.lonDeg, 'E', 'W')}`,
       elevation,
-      runwayIdent: rw?.designator ?? '—',
+      runwayIdent: rw?.designator
+        ? (airport.runways?.length > 1 ? `${rw.designator} (+${airport.runways.length - 1})` : rw.designator)
+        : '—',
       runwayDesignator: rw?.designator ? `RWY ${rw.designator}` : '—',
+      allRunwaysSummary: (airport.runways || []).map((r) => {
+        const dims = formatRunwayDimensions(r);
+        const disp = Number.isFinite(r.ends?.le?.displacedFt) || Number.isFinite(r.ends?.he?.displacedFt)
+          ? `, disp ${r.ends?.le?.displacedFt ?? 0}/${r.ends?.he?.displacedFt ?? 0} ft`
+          : '';
+        return `RWY ${r.designator} (${dims.primary}${disp})`;
+      }).join(' · '),
+      endpointConvention: rw?.endpointConvention ?? null,
       headingsText: `${leHdg} / ${heHdg}`,
       slopeText: Number.isFinite(rw?.slopePercent) ? `${rw.slopePercent.toFixed(2)}%` : '—',
       dimensions,

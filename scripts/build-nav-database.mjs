@@ -26,6 +26,7 @@
  *
  * KSQL and KPAO need no centre of their own — both fall inside the KHAF box
  * (0.25 deg and 0.39 deg away respectively), so they are already covered.
+ * OMDB sits in the UAE (~25.25N, 55.37E), so it carries its own centre box.
  *
  * Source: https://davidmegginson.github.io/ourairports-data/
  * Licence: public domain (CC0). Attribution is kept in the generated file.
@@ -55,7 +56,7 @@ const KEEP_TYPES = new Set(['large_airport', 'medium_airport', 'small_airport'])
  * at the equator. That is accepted rather than corrected — it keeps this
  * filter trivially auditable, and the result is still a generous local area.
  */
-const CENTRE_IDENTS = ['KHAF', 'EGHI'];
+const CENTRE_IDENTS = ['KHAF', 'EGHI', 'OMDB'];
 
 /** Minimal CSV reader: OurAirports quotes every field and escapes "" inside. */
 function parseCsv(text) {

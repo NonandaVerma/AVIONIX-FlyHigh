@@ -64,6 +64,18 @@ export const AIRPORT_SPAWN_CONFIG = Object.freeze({
     quality: 'DERIVED',
     notes: 'RWY 02 lineup 60 m forward of le endpoint (endpoint-anchored 1,720.6 m geometry; published length 1,887.0 m remains DISPUTED).',
   }),
+  OMDB: Object.freeze({
+    icao: 'OMDB',
+    runwayDesignator: '12L/30R',
+    runwayDirectionIdent: '12L',
+    referenceEnd: 'le',
+    alongTrackOffsetM: 60,
+    lateralOffsetM: 0,
+    altitudeReference: 'AIRPORT_FIELD_ELEVATION_FT',
+    source: 'DERIVED_FROM_RUNWAY_ENDPOINTS',
+    quality: 'DERIVED',
+    notes: 'RWY 12L (northern parallel) deterministic default lineup 60 m past 12L threshold (449.9 m displaced pavement extends behind threshold), leaving ~3,539 m takeoff surface.',
+  }),
 });
 
 /**

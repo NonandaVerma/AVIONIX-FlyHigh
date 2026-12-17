@@ -17,8 +17,11 @@ const PATTERN_ALT_AGL_FT = 800;
 
 export function buildPatternRoute(airport = DEFAULT_AIRPORT) {
   const ap = airport ?? DEFAULT_AIRPORT;
-  const runway = ap?.runways?.[0] ?? ap?.runway ?? null;
   const spawnCfg = ap ? getSpawnConfig(ap) : null;
+  const runway = (spawnCfg?.runwayDesignator && ap?.runways?.find((r) => r.designator === spawnCfg.runwayDesignator))
+    ?? ap?.runways?.[0]
+    ?? ap?.runway
+    ?? null;
   const endKey = spawnCfg?.referenceEnd === 'he' ? 'he' : 'le';
   const oppKey = endKey === 'he' ? 'le' : 'he';
   const th = runway?.ends?.[endKey] ?? runway?.ends?.le ?? null;

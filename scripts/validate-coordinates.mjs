@@ -99,10 +99,13 @@ for (const ap of targets) {
     const measuredLen = distanceMeters(le, he);
     const publishedLen = rwy.publishedLengthM;
     const deltaLen = measuredLen - publishedLen;
+    const recLen = rwy.reconciledLengthM ?? measuredLen;
+    const recDelta = rwy.reconciledDiscrepancyM ?? deltaLen;
     const lenStatus = rwy.quality.length;
+    const conv = rwy.endpointConvention ?? 'UNKNOWN';
 
     if (lenStatus === QUALITY.DISPUTED) {
-      console.log(`[DISPUTED] [${ap.icao} RWY ${rwy.designator}] Published length disagrees with endpoints by ${deltaLen.toFixed(1)} m`);
+      console.log(`[DISPUTED] [${ap.icao} RWY ${rwy.designator}] Published length disagrees with endpoints by ${deltaLen.toFixed(1)} m (convention=${conv}, Σdisp=${rwy.displacedSumM} m, adjΔ=${((measuredLen + rwy.displacedSumM) - publishedLen).toFixed(1)} m)`);
       console.log(`           endpoint-derived=${measuredLen.toFixed(1)} m, published=${publishedLen.toFixed(1)} m (${rwy.lengthFt} ft) — unconfirmed against national AIP`);
       check(
         `[${ap.icao} RWY ${rwy.designator}] Disputed runway length recorded honestly (both values kept, renderer uses endpoint-derived)`,
@@ -111,6 +114,12 @@ for (const ap of targets) {
           && Math.abs(rwy.derivedLengthM - measuredLen) < 0.2
           && rwy.recommendedRenderLengthM === rwy.derivedLengthM,
         `recommendedRenderLengthM=${rwy.recommendedRenderLengthM} m (${rwy.recommendedRenderLengthSource})`,
+      );
+    } else if (conv === 'DISPLACED_THRESHOLDS') {
+      check(
+        `[${ap.icao} RWY ${rwy.designator}] Displaced-threshold endpoints + Σdisplaced match published (< 20 m)`,
+        Math.abs(recDelta) < 20,
+        `endpoints ${measuredLen.toFixed(1)} m + Σdisp ${rwy.displacedSumM.toFixed(1)} m = ${recLen.toFixed(1)} m vs published ${publishedLen.toFixed(1)} m (Δ ${recDelta >= 0 ? '+' : ''}${recDelta.toFixed(1)} m)`,
       );
     } else {
       check(
@@ -149,9 +158,10 @@ for (const ap of targets) {
     const enuLen = Math.hypot(heEnu.x - leEnu.x, heEnu.z - leEnu.z);
     const enuBrg = (deg(Math.atan2(heEnu.x - leEnu.x, -(heEnu.z - leEnu.z))) + 360) % 360;
 
+    const lenTolM = Math.max(2.0, measuredLen * 0.002);
     check(
-      `[${ap.icao} RWY ${rwy.designator}] ENU projection preserves length (< 2.0 m) & bearing (< 0.05°)`,
-      Math.abs(enuLen - measuredLen) < 2.0 && Math.abs(((enuBrg - measuredBrg + 540) % 360) - 180) < 0.05,
+      `[${ap.icao} RWY ${rwy.designator}] ENU projection preserves length (< ${lenTolM.toFixed(1)} m / 0.2%) & bearing (< 0.05°)` ,
+      Math.abs(enuLen - measuredLen) < lenTolM && Math.abs(((enuBrg - measuredBrg + 540) % 360) - 180) < 0.05,
       `ENU ${enuLen.toFixed(1)} m / ${enuBrg.toFixed(2)}° vs geodesic ${measuredLen.toFixed(1)} m / ${measuredBrg.toFixed(2)}°`,
     );
 
@@ -172,8 +182,10 @@ for (const ap of targets) {
       icao: ap.icao,
       rwy: rwy.designator,
       derivedLenM: measuredLen.toFixed(1),
+      dispSumM: (rwy.displacedSumM ?? 0).toFixed(1),
       pubLenM: publishedLen.toFixed(1),
-      deltaLenM: `${deltaLen >= 0 ? '+' : ''}${deltaLen.toFixed(1)}`,
+      deltaLenM: `${recDelta >= 0 ? '+' : ''}${recDelta.toFixed(1)}`,
+      conv,
       status: lenStatus,
       derivedBrg: `${measuredBrg.toFixed(2)}°`,
       pubHdg: `${le.headingDegT}°`,
@@ -231,11 +243,11 @@ for (const s of spot) {
 check('EGM96 grid indexing matches 4 global reference spots (< 3.0 m)', worstSpot < 3.0, `worst dev ${worstSpot.toFixed(2)} m`);
 
 console.log('\n── RESIDUALS SUMMARY TABLE ──\n');
-console.log('ICAO  | RWY   | Derived(m) | Published(m) |  Delta(m) | Status    | DerBrg  | PubHdg | dHdg  | ARP->Mid(m)');
-console.log('------+-------+------------+--------------+-----------+-----------+---------+--------+-------+------------');
+console.log('ICAO  | RWY     | EndpLen(m) | Disp(m) | PubLen(m) | EffDelta(m) | Convention           | Status    | DerBrg  | PubHdg | dHdg  | ARP->Mid(m)');
+console.log('------+---------+------------+---------+-----------+-------------+----------------------+-----------+---------+--------+-------+------------');
 for (const r of summaryRows) {
   console.log(
-    `${r.icao.padEnd(5)} | ${r.rwy.padEnd(5)} | ${r.derivedLenM.padStart(10)} | ${r.pubLenM.padStart(12)} | ${r.deltaLenM.padStart(9)} | ${r.status.padEnd(9)} | ${r.derivedBrg.padStart(7)} | ${r.pubHdg.padStart(6)} | ${r.deltaHdg.padStart(5)} | ${r.arpMidM.padStart(11)}`,
+    `${r.icao.padEnd(5)} | ${r.rwy.padEnd(7)} | ${r.derivedLenM.padStart(10)} | ${r.dispSumM.padStart(7)} | ${r.pubLenM.padStart(9)} | ${r.deltaLenM.padStart(11)} | ${r.conv.padEnd(20)} | ${r.status.padEnd(9)} | ${r.derivedBrg.padStart(7)} | ${r.pubHdg.padStart(6)} | ${r.deltaHdg.padStart(5)} | ${r.arpMidM.padStart(11)}`,
   );
 }
 

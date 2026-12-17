@@ -56,7 +56,7 @@ function Windsock({ position }) {
 }
 
 /** Runway threshold / edge lighting, laid out along the strip. */
-function RunwayLights({ length, width }) {
+export function RunwayLights({ length, width }) {
   const positions = useMemo(() => {
     const out = [];
     for (let z = -length / 2; z <= length / 2; z += 60) {

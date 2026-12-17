@@ -17,10 +17,10 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ensureDevServer } from '../flight-test/lib/devServer.js';
 import { getAirport } from '../../src/environment/airportCatalogue.js';
-import { computeRunwayGeometry } from '../../src/environment/runwayGeometry.js';
+import { computeRunwayGeometry, computeRunwaysGeometry } from '../../src/environment/runwayGeometry.js';
 import { distanceMeters, runwayRelativePosition } from '../../src/navigation/geo.js';
 
-const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI'];
+const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
 mkdirSync(resolve(process.cwd(), 'test-results'), { recursive: true });
 
 let pass = 0;
@@ -45,6 +45,7 @@ try {
     console.log(`\n── Verifying ${icao} ──`);
     const ap = getAirport(icao);
     const expectedGeom = computeRunwayGeometry(ap);
+    const expectedGeoms = computeRunwaysGeometry(ap);
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
     const pageErrors = [];
@@ -87,7 +88,7 @@ try {
     ).catch(() => {});
     await page.waitForTimeout(1500);
 
-    const probe = await page.evaluate(({ expectedGeom }) => {
+    const probe = await page.evaluate(({ expectedGeom, expectedGeoms }) => {
       const THREE = window.__THREE;
       const scene = window.__r3fScene;
       const T = window.__T;
@@ -102,13 +103,29 @@ try {
       const onGround = t[T.ON_GROUND];
       const busVolts = t[T.BUS_VOLTS];
 
-      // Inspect the rendered Three.js runway asphalt PlaneGeometry mesh matching width/length
+      // Inspect the rendered Three.js runway asphalt PlaneGeometry meshes
       let rwyMesh = null;
+      const matchedRunways = [];
       scene.traverse((o) => {
         if (!o.isMesh || o.geometry?.type !== 'PlaneGeometry') return;
         const p = o.geometry.parameters;
         if (Math.abs(p.width - expectedGeom.widthM) < 0.5 && Math.abs(p.height - expectedGeom.lengthM) < 0.5) {
           rwyMesh = o;
+        }
+        for (const eg of expectedGeoms) {
+          if (Math.abs(p.width - eg.widthM) < 0.5 && Math.abs(p.height - eg.lengthM) < 0.5) {
+            o.updateWorldMatrix(true, false);
+            const wpos = new THREE.Vector3();
+            o.getWorldPosition(wpos);
+            matchedRunways.push({
+              designator: eg.designator,
+              centerX: +wpos.x.toFixed(2),
+              centerZ: +wpos.z.toFixed(2),
+              expectedX: +eg.centerEnu.x.toFixed(2),
+              expectedZ: +eg.centerEnu.z.toFixed(2),
+              length: +p.height.toFixed(1),
+            });
+          }
         }
       });
 
@@ -156,6 +173,7 @@ try {
         telemetry: { latDeg, lonDeg, altMslM, altAglM, headingDeg, onGround, busVolts },
         snapEnu: snap.telemetry.enu,
         rwyWorld,
+        matchedRunways,
         terrain: {
           meshes: terrainMeshes.length,
           texturedMeshes: terrainStats?.texturedTerrainMeshes ?? null,
@@ -165,7 +183,7 @@ try {
           spawnY: castY(window.__spawnPosition.enu.x, window.__spawnPosition.enu.z),
         },
       };
-    }, { expectedGeom });
+    }, { expectedGeom, expectedGeoms });
 
     // Distance between planned spawn and live JSBSim telemetry
     const spawnVsSimDistM = distanceMeters(probe.spawn, probe.telemetry);
@@ -194,6 +212,14 @@ try {
       probe.titlebar);
     check(`[${icao}] Three.js runway mesh placed at endpoint midpoint & oriented to endpoints`, rwyCenterOk,
       JSON.stringify(probe.rwyWorld));
+    if (expectedGeoms.length > 1) {
+      const allOk = expectedGeoms.every((eg) => probe.matchedRunways.some(
+        (m) => m.designator === eg.designator
+          && Math.hypot(m.centerX - m.expectedX, m.centerZ - m.expectedZ) < 0.2,
+      ));
+      check(`[${icao}] All ${expectedGeoms.length} runways rendered at true geodetic offsets`, allOk,
+        JSON.stringify(probe.matchedRunways));
+    }
     check(`[${icao}] JSBSim spawns at runway position (dist=${spawnVsSimDistM.toFixed(2)}m, hdgErr=${hdgDiff.toFixed(2)}°, cross=${rel.crossM.toFixed(2)}m, along=${rel.alongM.toFixed(1)}m)`,
       spawnOk);
     check(`[${icao}] Aircraft altitude matches field elevation (${ap.fieldElevationFt} ft = ${elevExpectedM.toFixed(2)} m) + gear height`,

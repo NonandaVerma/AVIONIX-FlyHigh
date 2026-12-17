@@ -8,42 +8,51 @@
  */
 import { useMemo, Suspense } from 'react';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
-import { computeRunwayGeometry } from './runwayGeometry.js';
+import { computeRunwaysGeometry } from './runwayGeometry.js';
 import { Terrain, DistantHaze } from './Terrain.jsx';
 import { RealTerrain } from './RealTerrain.jsx';
 import { useSimStore } from '../store/useSimStore.js';
-import { AirportStructures } from './AirportStructures.jsx';
+import { AirportStructures, RunwayLights } from './AirportStructures.jsx';
 import { WeatherVisuals } from '../weather/WeatherVisuals.jsx';
 
 const ASPHALT = '#2e3134';
 const PAINT = '#e8e8e8';
 
 /** Centreline dashes + threshold bars + touchdown zone, drawn as flat planes. */
-function RunwayMarkings({ length, width }) {
+function RunwayMarkings({ length, width, leOffsetM = 0, heOffsetM = 0 }) {
   const marks = useMemo(() => {
     const out = [];
-    // Centreline: 30 m stripes, 20 m gaps (close to real 120 ft / 80 ft).
+    // Local +Z is the LE end; local -Z is the HE end. When endpoints encode
+    // displaced thresholds, piano keys & aiming points sit at the thresholds
+    // (`±(length/2 - offset)`) while full paved asphalt spans `length`.
+    const leThreshZ = length / 2 - leOffsetM;
+    const heThreshZ = -(length / 2 - heOffsetM);
+
+    // Centreline: 30 m stripes, 20 m gaps between thresholds.
     const stripe = 30;
     const gap = 20;
-    for (let z = -length / 2 + 60; z < length / 2 - 60; z += stripe + gap) {
+    for (let z = heThreshZ + 60; z < leThreshZ - 60; z += stripe + gap) {
       out.push({ pos: [0, 0.02, z + stripe / 2], size: [0.9, stripe] });
     }
-    // Threshold bars at both ends.
-    for (const end of [-1, 1]) {
+    // Threshold bars + aiming point blocks at each threshold.
+    const ends = [
+      { dir: 1, threshZ: leThreshZ },
+      { dir: -1, threshZ: heThreshZ },
+    ];
+    for (const { dir, threshZ } of ends) {
       for (let i = -3; i <= 3; i++) {
         if (i === 0) continue;
         out.push({
-          pos: [i * 2.4, 0.02, end * (length / 2 - 12)],
+          pos: [i * 2.4, 0.02, threshZ - dir * 12],
           size: [1.5, 18],
         });
       }
-      // Aiming point blocks.
       for (const side of [-1, 1]) {
-        out.push({ pos: [side * 5, 0.02, end * (length / 2 - 150)], size: [3, 30] });
+        out.push({ pos: [side * 5, 0.02, threshZ - dir * 150], size: [3, 30] });
       }
     }
     return out;
-  }, [length, width]);
+  }, [length, width, leOffsetM, heOffsetM]);
 
   return (
     <group>
@@ -66,13 +75,14 @@ export function Airport({
 }) {
   const useRealTerrain = useSimStore((s) => s.useRealTerrain);
   const resolvedOrigin = useMemo(() => origin ?? originFor(airport), [airport, origin]);
-  const rwyGeom = useMemo(
-    () => computeRunwayGeometry(airport, resolvedOrigin),
+  const runwayGeoms = useMemo(
+    () => computeRunwaysGeometry(airport, resolvedOrigin),
     [airport, resolvedOrigin],
   );
-  const rwyMetrics = useMemo(
-    () => ({ lengthM: rwyGeom.lengthM, widthM: rwyGeom.widthM }),
-    [rwyGeom.lengthM, rwyGeom.widthM],
+  const primaryGeom = runwayGeoms.find((g) => g.isPrimary) ?? runwayGeoms[0];
+  const primaryMetrics = useMemo(
+    () => ({ lengthM: primaryGeom.lengthM, widthM: primaryGeom.widthM }),
+    [primaryGeom.lengthM, primaryGeom.widthM],
   );
 
   return (
@@ -121,21 +131,32 @@ export function Airport({
         </>
       )}
 
-      {/* Phase D: Runway centred at endpoint midpoint in local ENU and oriented
-          along the true endpoint vector (le at +lengthM/2, he at -lengthM/2). */}
-      <group
-        name="airport-runway-group"
-        position={[rwyGeom.centerEnu.x, 0, rwyGeom.centerEnu.z]}
-        rotation={[0, -rwyGeom.headingRad, 0]}
-      >
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
-          <planeGeometry args={[rwyGeom.widthM, rwyGeom.lengthM]} />
-          <meshStandardMaterial color={ASPHALT} roughness={0.95} />
-        </mesh>
-        <RunwayMarkings length={rwyGeom.lengthM} width={rwyGeom.widthM} />
-        <AirportStructures runway={rwyMetrics} realTerrain={useRealTerrain} />
-
-      </group>
+      {/* Phase D + OMDB: Render all airport runways centred at their true ENU
+          midpoints; primary runway retains `airport-runway-group` + structures. */}
+      {runwayGeoms.map((g) => (
+        <group
+          key={g.designator}
+          name={g === primaryGeom ? 'airport-runway-group' : `airport-runway-${g.designator}`}
+          position={[g.centerEnu.x, 0, g.centerEnu.z]}
+          rotation={[0, -g.headingRad, 0]}
+        >
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
+            <planeGeometry args={[g.widthM, g.lengthM]} />
+            <meshStandardMaterial color={ASPHALT} roughness={0.95} />
+          </mesh>
+          <RunwayMarkings
+            length={g.lengthM}
+            width={g.widthM}
+            leOffsetM={g.leExtensionM}
+            heOffsetM={g.heExtensionM}
+          />
+          {g === primaryGeom ? (
+            <AirportStructures runway={primaryMetrics} realTerrain={useRealTerrain} />
+          ) : (
+            <RunwayLights length={g.lengthM} width={g.widthM} />
+          )}
+        </group>
+      ))}
     </group>
   );
 }

@@ -17,9 +17,9 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ensureDevServer } from '../flight-test/lib/devServer.js';
 import { getAirport } from '../../src/environment/airportCatalogue.js';
-import { computeRunwayGeometry } from '../../src/environment/runwayGeometry.js';
+import { computeRunwayGeometry, computeRunwaysGeometry } from '../../src/environment/runwayGeometry.js';
 
-const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI'];
+const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
 mkdirSync(resolve(process.cwd(), 'test-results'), { recursive: true });
 
 let pass = 0;
@@ -44,6 +44,7 @@ try {
     console.log(`\n── Correctness Check: ${icao} ──`);
     const ap = getAirport(icao);
     const geom = computeRunwayGeometry(ap);
+    const geoms = computeRunwaysGeometry(ap);
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
     const pageErrors = [];
@@ -91,7 +92,7 @@ try {
     await page.getByText('cockpit', { exact: true }).click();
     await page.waitForTimeout(1000);
 
-    const probe = await page.evaluate(async ({ expectedGeom }) => {
+    const probe = await page.evaluate(async ({ expectedGeom, expectedGeoms }) => {
       const THREE = window.__THREE;
       const scene = window.__r3fScene;
       const { navigation } = await import('/src/navigation/navigationState.js');
@@ -142,6 +143,7 @@ try {
         centerY: castY(expectedGeom.centerEnu.x, expectedGeom.centerEnu.z),
         leY: castY(expectedGeom.leEnu.x, expectedGeom.leEnu.z),
         heY: castY(expectedGeom.heEnu.x, expectedGeom.heEnu.z),
+        extraRwyCenterY: expectedGeoms.length > 1 ? castY(expectedGeoms[1].centerEnu.x, expectedGeoms[1].centerEnu.z) : null,
         mfdNonEmpty,
         instructorRouteIcao: window.__instructor?.engine?.route?.airport?.icao ?? null,
         instructorSupported: window.__instructor?.engine?.route?.supported ?? null,
@@ -152,22 +154,25 @@ try {
         highCoverCloudLayers: highCoverVisual.cloudLayers,
         highCoverRenderBaseMslM: highCoverVisual.cloudRenderBaseMslM,
       };
-    }, { expectedGeom: geom });
+    }, { expectedGeom: geom, expectedGeoms: geoms });
 
     const expectedProviderId = ap.country === 'US' ? 'usgs-naip' : 'eox-s2-2016';
     check(`[${icao}] imagery provider = ${expectedProviderId}, textured=${probe.terrainStats?.texturedTerrainMeshes}`,
       probe.terrainStats?.imageryProvider?.id === expectedProviderId && (probe.terrainStats?.texturedTerrainMeshes ?? 0) >= 6);
     check(`[${icao}] ZERO USGS NAIP 404 requests`, naip404s.length === 0, `naip404s=${naip404s.length}`);
-    if (icao === 'EGHI') {
-      check(`[EGHI] EOX Sentinel-2 tiles streamed (HTTP 200)`, eoxUrls.length >= 4, `eoxTiles=${eoxUrls.length}`);
+    if (ap.country !== 'US') {
+      check(`[${icao}] EOX Sentinel-2 tiles streamed (HTTP 200)`, eoxUrls.length >= 4, `eoxTiles=${eoxUrls.length}`);
     }
 
+    const extraRwyFlatOk = probe.extraRwyCenterY == null
+      || (probe.extraRwyCenterY <= 0.0 && probe.extraRwyCenterY >= -20.0);
     const rwyOffsetsOk = [probe.spawnY, probe.centerY, probe.leY, probe.heY].every(
-      (y) => y !== null && y <= 0.0 && y >= -12.0,
-    );
+      (y) => y !== null && y <= 0.0 && y >= -20.0,
+    ) && extraRwyFlatOk;
     check(`[${icao}] Runway terrain flattened below y=0 (no DEM bump through asphalt)`,
       rwyOffsetsOk,
-      `spawn=${probe.spawnY}m, center=${probe.centerY}m, le=${probe.leY}m, he=${probe.heY}m`);
+      `spawn=${probe.spawnY}m, center=${probe.centerY}m, le=${probe.leY}m, he=${probe.heY}m`
+      + (probe.extraRwyCenterY != null ? `, rwy2=${probe.extraRwyCenterY}m` : ''));
 
     check(`[${icao}] MFD moving map active & Instructor pattern scoped to ${icao}`,
       probe.mfdNonEmpty

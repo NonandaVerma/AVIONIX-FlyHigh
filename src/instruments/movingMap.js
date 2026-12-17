@@ -24,6 +24,7 @@
 import { T } from '../simulation/telemetry.js';
 import { DEFAULT_AIRPORT } from '../environment/airports.js';
 import { getAirport } from '../environment/airportCatalogue.js';
+import { getSpawnConfig } from '../environment/spawnConfig.js';
 import { msToKt, radToDeg, wrap360 } from '../utils/units.js';
 import { navigation, activeGuidance, NAV_DB } from '../navigation/navigationState.js';
 
@@ -74,7 +75,13 @@ function resolveActiveAirport(airportOrIcao) {
  */
 export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5, airport = DEFAULT_AIRPORT) {
   const activeAirport = resolveActiveAirport(airport);
-  const runway = activeAirport.runways?.[0] ?? activeAirport.runway ?? null;
+  const runways = Array.isArray(activeAirport.runways) && activeAirport.runways.length
+    ? activeAirport.runways
+    : (activeAirport.runway ? [activeAirport.runway] : []);
+  const primaryDesignator = getSpawnConfig(activeAirport)?.runwayDesignator;
+  const primaryRunway = (primaryDesignator && runways.find((r) => r.designator === primaryDesignator))
+    ?? runways[0]
+    ?? null;
   const lat = radToDeg(t[T.LAT]);
   const lon = radToDeg(t[T.LON]);
   const headingDeg = wrap360(radToDeg(t[T.HEADING]));
@@ -121,34 +128,46 @@ export function drawMovingMap(ctx, x, y, w, h, t, rangeNm = 5, airport = DEFAULT
     return [east * scale, -north * scale];
   };
 
-  /* ── the runway, from its published end coordinates ── */
-  if (runway?.ends?.le?.latDeg != null && runway?.ends?.he?.latDeg != null) {
-    const { le, he } = runway.ends;
-    const [x1, y1] = place(le.latDeg, le.lonDeg);
-    const [x2, y2] = place(he.latDeg, he.lonDeg);
+  /* ── all runways, from published end coordinates (+ displaced extensions when applicable) ── */
+  for (const rw of runways) {
+    if (rw?.ends?.le?.latDeg == null || rw?.ends?.he?.latDeg == null) continue;
+    const { le, he } = rw.ends;
+    const [tx1, ty1] = place(le.latDeg, le.lonDeg);
+    const [tx2, ty2] = place(he.latDeg, he.lonDeg);
+    const dxSpan = tx2 - tx1;
+    const dySpan = ty2 - ty1;
+    const spanPx = Math.hypot(dxSpan, dySpan) || 1;
+    const ux = dxSpan / spanPx;
+    const uy = dySpan / spanPx;
+    const leExtPx = (rw.leExtensionM ?? 0) * scale;
+    const heExtPx = (rw.heExtensionM ?? 0) * scale;
+    const px1 = tx1 - ux * leExtPx;
+    const py1 = ty1 - uy * leExtPx;
+    const px2 = tx2 + ux * heExtPx;
+    const py2 = ty2 + uy * heExtPx;
+
     // Real width, so the runway is to scale rather than a fixed-width line.
-    const rwWidthM = Number.isFinite(runway.widthM) ? runway.widthM : ((runway.widthFt ?? 75) * 0.3048);
+    const rwWidthM = Number.isFinite(rw.widthM) ? rw.widthM : ((rw.widthFt ?? 75) * 0.3048);
     const widthPx = Math.max(1.5, rwWidthM * scale);
     ctx.strokeStyle = RUNWAY;
     ctx.lineWidth = widthPx;
     ctx.lineCap = 'butt';
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
+    ctx.moveTo(px1, py1);
+    ctx.lineTo(px2, py2);
     ctx.stroke();
 
-    // Extended centreline from the lower-numbered runway threshold.
-    ctx.setLineDash([6, 6]);
-    ctx.strokeStyle = 'rgba(216,221,226,0.45)';
-    ctx.lineWidth = 1;
-    const dx = x1 - x2;
-    const dy = y1 - y2;
-    const len = Math.hypot(dx, dy) || 1;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x1 + (dx / len) * 5 * 1852 * scale, y1 + (dy / len) * 5 * 1852 * scale);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Extended centreline from the active departure threshold.
+    if (rw === primaryRunway) {
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(216,221,226,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px1, py1);
+      ctx.lineTo(px1 - ux * 5 * 1852 * scale, py1 - uy * 5 * 1852 * scale);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
   /* ── nearby airports from the navigation database ──

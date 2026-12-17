@@ -86,13 +86,14 @@ try {
     themeCheck.svgsInCards === 0 && themeCheck.overlaysInThumbs === 0,
     `svgs=${themeCheck.svgsInCards}, overlays=${themeCheck.overlaysInThumbs}`);
 
-  check('all 4 airport terrain images loaded with valid dimensions and matching paths',
-    themeCheck.imgs.length === 4
+  check('all 5 airport terrain images loaded with valid dimensions and matching paths',
+    themeCheck.imgs.length === 5
     && themeCheck.imgs.every((i, idx) => i.complete && i.naturalWidth >= 400 && i.naturalHeight >= 225)
     && themeCheck.imgs[0].src.endsWith('/khaf.jpg')
     && themeCheck.imgs[1].src.endsWith('/ksql.jpg')
     && themeCheck.imgs[2].src.endsWith('/kpao.jpg')
-    && themeCheck.imgs[3].src.endsWith('/eghi.jpg'),
+    && themeCheck.imgs[3].src.endsWith('/eghi.jpg')
+    && themeCheck.imgs[4].src.endsWith('/omdb.jpg'),
     themeCheck.imgs.map((i) => `${i.src} (${i.naturalWidth}x${i.naturalHeight})`).join(', '));
 
   const catalogue = listAirports();
@@ -126,6 +127,16 @@ try {
   check('Field details dialog displays full specs, attribution & EGHI DISPUTED note',
     /50\.9503° N/.test(detailsText) && /ORTHOMETRIC_MSL/.test(detailsText) && /DISPUTED/.test(detailsText) && /EOX Sentinel-2/.test(detailsText));
   await page.screenshot({ path: 'test-results/airport-selection-details.png' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="airport-details-dialog"]', { state: 'detached' });
+
+  // Field details modal check on OMDB (multi-runway & displaced-threshold disclosure)
+  await page.locator('[data-testid="airport-details-OMDB"]').click();
+  await page.waitForSelector('[data-testid="airport-details-dialog"]');
+  const omdbDetailsText = await page.locator('[data-testid="airport-details-dialog"]').innerText();
+  check('Field details dialog on OMDB lists both runways, displaced thresholds & CC BY 4.0',
+    /12L\/30R/.test(omdbDetailsText) && /12R\/30L/.test(omdbDetailsText)
+    && /DISPLACED_THRESHOLDS/.test(omdbDetailsText) && /CC BY 4\.0/.test(omdbDetailsText));
   await page.keyboard.press('Escape');
   await page.waitForSelector('[data-testid="airport-details-dialog"]', { state: 'detached' });
 
@@ -214,7 +225,7 @@ try {
 
     check(`responsive ${vp.name}: no overflow, ${vp.expectedCols}-col layout, 0 broken imgs`,
       layout.scrollWidth <= layout.clientWidth + 1
-      && layout.cardCount === 4
+      && layout.cardCount === 5
       && layout.minWidth >= 240
       && layout.maxColsInRow === vp.expectedCols
       && layout.footerPresent
@@ -254,7 +265,7 @@ try {
       await prodPage.waitForSelector('[data-testid="airport-selection-screen"]', { timeout: 15000 });
       const prodCards = await prodPage.locator('.airport-card').count();
       const prodSim = await prodPage.evaluate(() => Boolean(window.__sim));
-      check('production build ignores ?direct=1 and renders light selection screen', prodCards === 4 && !prodSim,
+      check('production build ignores ?direct=1 and renders light selection screen', prodCards === 5 && !prodSim,
         `cards=${prodCards}, sim=${prodSim}`);
       await prodPage.close();
     }

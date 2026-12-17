@@ -18,7 +18,8 @@ import { originFor } from '../../src/environment/airports.js';
 
 const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const NAIP_URL = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
-const EOX_URL = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg';
+const EOX_URL_2024 = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg';
+const EOX_URL_2016 = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg';
 
 function latLonToLocalEnu(latDeg, lonDeg, elevFt, origin) {
   const enu = geodeticToEnu(latDeg * DEG_TO_RAD, lonDeg * DEG_TO_RAD, elevFt * FT_TO_M, origin);
@@ -27,7 +28,7 @@ function latLonToLocalEnu(latDeg, lonDeg, elevFt, origin) {
 
 export async function renderAirportOverview({ airport, width = 800, height = 450 }) {
   const isUs = airport.country === 'US';
-  const imageryUrl = isUs ? NAIP_URL : EOX_URL;
+  const imageryUrl = isUs ? NAIP_URL : (airport.icao === 'EGHI' ? EOX_URL_2024 : EOX_URL_2016);
   const imageryLevels = isUs ? 17 : 15; // z0..z16 for NAIP, z0..z14 for EOX
 
   const root = document.createElement('div');
@@ -97,10 +98,11 @@ export async function renderAirportOverview({ airport, width = 800, height = 450
   rwDir.normalize();
   const sideDir = new THREE.Vector3(-rwDir.z, 0, rwDir.x).normalize();
 
-  // Frame from elevated quartering approach angle so runway + surroundings fill card
-  const backDist = Math.max(700, rwLen * 0.72);
-  const sideDist = Math.max(360, rwLen * 0.36);
-  const heightM = isUs ? Math.max(460, rwLen * 0.44) : Math.max(820, rwLen * 0.56);
+  // Frame from elevated quartering approach angle so all runways + surroundings fill card
+  const rwyCount = airport.runways?.length ?? 1;
+  const backDist = Math.max(700, rwLen * (rwyCount > 1 ? 0.62 : 0.72));
+  const sideDist = Math.max(360, rwLen * (rwyCount > 1 ? 0.52 : 0.36));
+  const heightM = isUs ? Math.max(460, rwLen * 0.44) : Math.max(820, rwLen * (rwyCount > 1 ? 0.48 : 0.56));
 
   const camPos = midpoint
     .clone()
@@ -108,7 +110,9 @@ export async function renderAirportOverview({ airport, width = 800, height = 450
     .addScaledVector(sideDir, sideDist);
   camPos.y = midpoint.y + heightM;
 
-  const lookTarget = midpoint.clone().addScaledVector(rwDir, rwLen * 0.08);
+  const lookTarget = rwyCount > 1
+    ? new THREE.Vector3(0, midpoint.y, 0)
+    : midpoint.clone().addScaledVector(rwDir, rwLen * 0.08);
   camera.position.copy(camPos);
   camera.lookAt(lookTarget);
   camera.updateMatrixWorld(true);

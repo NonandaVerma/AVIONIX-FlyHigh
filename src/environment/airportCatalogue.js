@@ -33,7 +33,24 @@ export const QUALITY = Object.freeze({
   MISSING: 'MISSING',
 });
 
-/** Discrepancy above this (metres) flags runway length as DISPUTED. */
+/**
+ * How an airport's OurAirports `le`/`he` coordinate pairs relate to its
+ * published `length_ft` and `displaced_threshold_ft` fields.
+ *
+ * OurAirports is NOT uniform across airports: some records (e.g. KHAF) encode
+ * physical pavement ends in `le`/`he` while also listing displaced thresholds;
+ * others (e.g. OMDB) encode the displaced-threshold positions in `le`/`he` so
+ * `distance(le, he) + Σdisplaced ≈ published length`.
+ */
+export const ENDPOINT_CONVENTION = Object.freeze({
+  PHYSICAL_ENDPOINTS: 'PHYSICAL_ENDPOINTS',
+  DISPLACED_THRESHOLDS: 'DISPLACED_THRESHOLDS',
+  DISPUTED: 'DISPUTED',
+  DERIVED_ONLY: 'DERIVED_ONLY',
+  MISSING: 'MISSING',
+});
+
+/** Discrepancy above this (metres) flags runway length / convention as DISPUTED. */
 export const LENGTH_DISPUTE_THRESHOLD_M = 20;
 
 const SOURCE_INFO = Object.freeze({
@@ -116,27 +133,81 @@ export function normaliseAirportRecord(raw) {
       ? round1(derivedLengthM - publishedLengthM)
       : null;
 
-    const isDisputed = lengthDiscrepancyM !== null
-      && Math.abs(lengthDiscrepancyM) > LENGTH_DISPUTE_THRESHOLD_M;
+    const displacedLeFt = Number.isFinite(le.displacedFt) ? le.displacedFt : 0;
+    const displacedHeFt = Number.isFinite(he.displacedFt) ? he.displacedFt : 0;
+    const displacedLeM = displacedLeFt * FT_TO_M;
+    const displacedHeM = displacedHeFt * FT_TO_M;
+    const displacedSumFt = (le.displacedFt !== null || he.displacedFt !== null)
+      ? (displacedLeFt + displacedHeFt)
+      : null;
+    const displacedSumM = displacedSumFt !== null ? round1(displacedLeM + displacedHeM) : 0;
+    const displacedAdjustedDiscrepancyM = (derivedLengthM !== null && publishedLengthM !== null)
+      ? round1(derivedLengthM + displacedLeM + displacedHeM - publishedLengthM)
+      : null;
 
+    let endpointConvention = ENDPOINT_CONVENTION.MISSING;
+    let conventionQuality = QUALITY.MISSING;
     let lengthQuality = QUALITY.MISSING;
-    if (isDisputed) lengthQuality = QUALITY.DISPUTED;
-    else if (publishedLengthM !== null) lengthQuality = QUALITY.PUBLISHED;
-    else if (derivedLengthM !== null) lengthQuality = QUALITY.DERIVED;
+    let leExtensionM = 0;
+    let heExtensionM = 0;
+    let reconciledLengthM = derivedLengthM;
+    let reconciledDiscrepancyM = lengthDiscrepancyM;
+    let recommendedRenderLengthM = derivedLengthM;
+    let recommendedRenderLengthSource = QUALITY.MISSING;
+    let recommendedRenderLengthReason = 'Runway lacks coordinates and published length.';
 
-    // Downstream runway placement in Phase E anchors geometry on `le`/`he`
-    // endpoints. Using `publishedLengthM` when a field is DISPUTED (e.g. EGHI
-    // -166.4 m) would extend rendered pavement past the actual thresholds, so
-    // `recommendedRenderLengthM` prefers `derivedLengthM` whenever DISPUTED.
-    const recommendedRenderLengthM = isDisputed
-      ? derivedLengthM
-      : (publishedLengthM ?? derivedLengthM);
-    const recommendedRenderLengthSource = isDisputed
-      ? QUALITY.DERIVED
-      : (publishedLengthM !== null ? QUALITY.PUBLISHED : QUALITY.DERIVED);
-    const recommendedRenderLengthReason = isDisputed
-      ? `Published length (${publishedLengthM} m / ${publishedLengthFt} ft) disagrees with endpoint-derived length (${derivedLengthM} m) by ${lengthDiscrepancyM} m; use endpoint-derived length for geometry alignment until confirmed against authoritative national AIP.`
-      : 'Published runway length agrees with endpoint coordinates within tolerance.';
+    if (publishedLengthM === null && derivedLengthM !== null) {
+      endpointConvention = ENDPOINT_CONVENTION.DERIVED_ONLY;
+      conventionQuality = QUALITY.DERIVED;
+      lengthQuality = QUALITY.DERIVED;
+      reconciledLengthM = derivedLengthM;
+      recommendedRenderLengthM = derivedLengthM;
+      recommendedRenderLengthSource = QUALITY.DERIVED;
+      recommendedRenderLengthReason = 'Published length missing; geometry uses endpoint-derived span.';
+    } else if (derivedLengthM === null && publishedLengthM !== null) {
+      endpointConvention = ENDPOINT_CONVENTION.DISPUTED;
+      conventionQuality = QUALITY.MISSING;
+      lengthQuality = QUALITY.PUBLISHED;
+      reconciledLengthM = publishedLengthM;
+      recommendedRenderLengthM = publishedLengthM;
+      recommendedRenderLengthSource = QUALITY.PUBLISHED;
+      recommendedRenderLengthReason = 'Endpoint coordinates missing; falling back to published scalar length.';
+    } else if (derivedLengthM !== null && publishedLengthM !== null) {
+      if (Math.abs(lengthDiscrepancyM) <= LENGTH_DISPUTE_THRESHOLD_M) {
+        endpointConvention = ENDPOINT_CONVENTION.PHYSICAL_ENDPOINTS;
+        conventionQuality = QUALITY.DERIVED;
+        lengthQuality = QUALITY.PUBLISHED;
+        reconciledLengthM = derivedLengthM;
+        reconciledDiscrepancyM = lengthDiscrepancyM;
+        recommendedRenderLengthM = publishedLengthM;
+        recommendedRenderLengthSource = QUALITY.PUBLISHED;
+        recommendedRenderLengthReason = 'Published runway length agrees with physical endpoint coordinates within tolerance.';
+      } else if (displacedSumM > 0 && Math.abs(displacedAdjustedDiscrepancyM) <= LENGTH_DISPUTE_THRESHOLD_M) {
+        endpointConvention = ENDPOINT_CONVENTION.DISPLACED_THRESHOLDS;
+        conventionQuality = QUALITY.DERIVED;
+        lengthQuality = QUALITY.PUBLISHED;
+        leExtensionM = round2(displacedLeM);
+        heExtensionM = round2(displacedHeM);
+        reconciledLengthM = round1(derivedLengthM + displacedLeM + displacedHeM);
+        reconciledDiscrepancyM = displacedAdjustedDiscrepancyM;
+        recommendedRenderLengthM = publishedLengthM;
+        recommendedRenderLengthSource = QUALITY.PUBLISHED;
+        recommendedRenderLengthReason =
+          `Source endpoints encode displaced thresholds (span ${derivedLengthM} m + Σdisplaced ${displacedSumM} m = ${reconciledLengthM} m vs published ${publishedLengthM} m, Δ ${displacedAdjustedDiscrepancyM} m); full pavement extends outward by displaced amounts.`;
+      } else {
+        endpointConvention = ENDPOINT_CONVENTION.DISPUTED;
+        conventionQuality = QUALITY.DISPUTED;
+        lengthQuality = QUALITY.DISPUTED;
+        reconciledLengthM = derivedLengthM;
+        reconciledDiscrepancyM = lengthDiscrepancyM;
+        recommendedRenderLengthM = derivedLengthM;
+        recommendedRenderLengthSource = QUALITY.DERIVED;
+        recommendedRenderLengthReason =
+          `Published length (${publishedLengthM} m / ${publishedLengthFt} ft) disagrees with endpoint span (${derivedLengthM} m, Δ ${lengthDiscrepancyM} m)`
+          + (displacedSumM > 0 ? ` and displaced-adjusted span (${round1(derivedLengthM + displacedSumM)} m, Δ ${displacedAdjustedDiscrepancyM} m)` : '')
+          + '; use endpoint-derived length for geometry alignment until confirmed against authoritative national AIP.';
+      }
+    }
 
     const widthFt = Number.isFinite(r.widthFt) ? r.widthFt : null;
     const widthM = widthFt !== null ? round2(widthFt * FT_TO_M) : null;
@@ -158,6 +229,13 @@ export function normaliseAirportRecord(raw) {
       publishedLengthM,
       derivedLengthM,
       lengthDiscrepancyM,
+      reconciledLengthM,
+      reconciledDiscrepancyM,
+      displacedSumFt,
+      displacedSumM,
+      leExtensionM,
+      heExtensionM,
+      endpointConvention,
       lengthM: recommendedRenderLengthM,
       recommendedRenderLengthM,
       recommendedRenderLengthSource,
@@ -174,6 +252,7 @@ export function normaliseAirportRecord(raw) {
         designator: designator ? QUALITY.PUBLISHED : QUALITY.MISSING,
         length: lengthQuality,
         derivedLength: derivedLengthM !== null ? QUALITY.DERIVED : QUALITY.MISSING,
+        endpointConvention: conventionQuality,
         width: widthFt !== null ? QUALITY.PUBLISHED : QUALITY.MISSING,
         surface: r.surface ? QUALITY.PUBLISHED : QUALITY.MISSING,
         lighted: typeof r.lighted === 'boolean' ? QUALITY.PUBLISHED : QUALITY.MISSING,
@@ -340,6 +419,44 @@ const RAW_AIRPORTS = [
         closed: false,
         le: { ident: '02', latDeg: 50.943001, lonDeg: -1.36088, elevFt: 31, headingDegT: 19, displacedFt: 240 },
         he: { ident: '20', latDeg: 50.9576, lonDeg: -1.35274, elevFt: 44, headingDegT: 199, displacedFt: 685 },
+      },
+    ],
+  },
+  {
+    sourceId: '5235',
+    icao: 'OMDB',
+    iata: 'DXB',
+    name: 'Dubai International Airport',
+    displayName: 'Dubai International',
+    type: 'large_airport',
+    municipality: 'Dubai',
+    region: 'AE-DU',
+    country: 'AE',
+    latDeg: 25.24979,
+    lonDeg: 55.370992,
+    fieldElevationFt: 62,
+    runways: [
+      {
+        sourceId: '232769',
+        designator: '12L/30R',
+        lengthFt: 14275,
+        widthFt: 197,
+        surface: 'ASP',
+        lighted: true,
+        closed: false,
+        le: { ident: '12L', latDeg: 25.26462745666504, lonDeg: 55.35042190551758, elevFt: 11, headingDegT: 121, displacedFt: 1476 },
+        he: { ident: '30R', latDeg: 25.247709274291992, lonDeg: 55.38093185424805, elevFt: 32, headingDegT: 301, displacedFt: 984 },
+      },
+      {
+        sourceId: '232768',
+        designator: '12R/30L',
+        lengthFt: 14590,
+        widthFt: 197,
+        surface: 'ASP',
+        lighted: true,
+        closed: false,
+        le: { ident: '12R', latDeg: 25.252836227416992, lonDeg: 55.364376068115234, elevFt: 11, headingDegT: 121, displacedFt: 2345 },
+        he: { ident: '30L', latDeg: 25.235919952392578, lonDeg: 55.39488220214844, elevFt: 60, headingDegT: 301, displacedFt: 433 },
       },
     ],
   },

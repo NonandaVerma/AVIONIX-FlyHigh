@@ -28,7 +28,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 800, height: 450 } });
   page.on('pageerror', (e) => console.error('PAGEERROR:', e.message));
 
-  for (const airport of listAirports()) {
+  const onlyIcaos = process.argv.slice(2).map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const targets = onlyIcaos.length
+    ? listAirports().filter((a) => onlyIcaos.includes(a.icao))
+    : listAirports();
+
+  for (const airport of targets) {
     await page.goto(server.url, { waitUntil: 'domcontentloaded' });
     const res = await page.evaluate(async (ap) => {
       const { renderAirportOverview } = await import('/scripts/airport-test/thumbRenderer.mjs');
