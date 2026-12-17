@@ -43,10 +43,11 @@ function applyEnvironment(env) {
 let started = false;
 
 /** Idempotent — StrictMode mounts effects twice. */
-export function startWeather({ runwayHeadingDeg = null, airport = null } = {}) {
+export function startWeather({ runwayHeadingDeg = null, airport = null, loadId = null } = {}) {
   if (started) return weather;
   started = true;
   if (runwayHeadingDeg != null) weather.runwayHeadingDeg = runwayHeadingDeg;
+  if (loadId != null) weather.setLoadId(loadId);
   weather.setActiveAirport(airport);
   // Anchor weather time to the instant the session began.
   weather.time.anchor(Date.now(), 0);
@@ -55,8 +56,22 @@ export function startWeather({ runwayHeadingDeg = null, airport = null } = {}) {
   return weather;
 }
 
+/**
+ * Re-anchor and re-evaluate the existing WeatherEngine for a new airport
+ * without recreating its HTTP cache or worker interval. Cancels any in-flight
+ * fetches from the previous airport via `loadId` + AbortController.
+ */
+export function relocateWeather({ runwayHeadingDeg = null, airport = null, loadId = null } = {}) {
+  if (!started) return startWeather({ runwayHeadingDeg, airport, loadId });
+  if (runwayHeadingDeg != null) weather.runwayHeadingDeg = runwayHeadingDeg;
+  weather.time.anchor(Date.now(), 0);
+  weather.relocate(airport, loadId);
+  weather.runOnce();
+  return weather;
+}
+
 export function stopWeather() {
+  weather.relocate(null);
   weather.stop();
-  weather.setActiveAirport(null);
   started = false;
 }

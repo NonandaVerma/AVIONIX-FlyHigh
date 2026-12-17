@@ -42,6 +42,7 @@ import { loadGeoid, geoidHeight, isGeoidLoaded } from '../utils/geoid.js';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
 import { computeRunwayGeometry } from './runwayGeometry.js';
 import { IMAGERY_PROVIDERS, selectImageryProvider, probeImageryProvider } from './imageryProvider.js';
+import { useSimStore } from '../store/useSimStore.js';
 
 /** Open elevation tiles — AWS Open Data, no account, no key. */
 const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
@@ -62,34 +63,56 @@ const RUNWAY_PAD_SHOULDER_M = 65;
 const RUNWAY_PAD_END_M = 65;
 const RUNWAY_FEATHER_M = 30;
 
-export function RealTerrain({ airport = DEFAULT_AIRPORT, onReady }) {
+export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageChange, onReady }) {
   const [geoidReady, setGeoidReady] = useState(isGeoidLoaded());
   const candidateProvider = useMemo(() => selectImageryProvider(airport), [airport]);
   const [resolvedProvider, setResolvedProvider] = useState(null);
 
   // Resolve imagery provider once per airport BEFORE mounting <TilesRenderer>
   // so TerrariumMeshPlugin is never torn down and recreated mid-flight.
+  // Aborts in-flight probes and guards commit against loadGeneration.
   useEffect(() => {
     let alive = true;
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     setResolvedProvider(null);
-    probeImageryProvider(candidateProvider, airport)
+    onStageChange?.({ stage: 'probing-imagery', detail: `Probing ${candidateProvider.label}...`, imageryMode: null });
+
+    probeImageryProvider(candidateProvider, airport, { signal: ac?.signal })
       .then((res) => {
-        if (!alive) return;
+        if (!alive || res.aborted) return;
+        if (loadId != null && loadId !== useSimStore.getState().loadGeneration) return;
         const chosen = res.ok ? res.provider : IMAGERY_PROVIDERS.TERRAIN_ONLY;
         if (!res.ok) {
           console.warn(
             `[RealTerrain] ${candidateProvider.id} unavailable (HTTP ${res.status ?? 'err'}); `
             + 'falling back to shaded AWS Terrarium terrain-only rendering',
           );
+          onStageChange?.({
+            stage: 'loading-terrain',
+            detail: `${candidateProvider.label} unavailable — using terrain-only elevation`,
+            imageryMode: chosen.id,
+          });
         } else {
           console.info(
             `[RealTerrain] imagery=${chosen.id} (~${chosen.approxResolutionM ?? '?'} m, ${chosen.license})`,
           );
+          onStageChange?.({
+            stage: 'loading-terrain',
+            detail: `Streaming ${chosen.label}...`,
+            imageryMode: chosen.id,
+          });
         }
         setResolvedProvider(chosen);
       });
-    return () => { alive = false; };
-  }, [airport, candidateProvider]);
+    return () => {
+      alive = false;
+      // Abort in-flight probe ONLY when loadGeneration actually advanced
+      // (real airport switch / cancellation), not on StrictMode unmount-1 at the same loadId.
+      if (loadId != null && useSimStore.getState().loadGeneration !== loadId) {
+        ac?.abort();
+      }
+    };
+  }, [airport, candidateProvider, loadId, onStageChange]);
 
   // The geoid grid must be in memory before we can place the frame correctly.
   useEffect(() => {
@@ -182,13 +205,21 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, onReady }) {
         : null,
       applyOverlayTexture: hasOverlay,
     };
-  }, [resolvedProvider]);
+  }, [resolvedProvider, airport.icao, loadId]);
+
+  useEffect(() => {
+    const overlay = terrainArgs?.overlay;
+    if (!overlay) return undefined;
+    return () => {
+      overlay.dispose?.();
+    };
+  }, [terrainArgs]);
 
   if (!frame || !terrainArgs) return null;
 
   return (
     <group ref={groupRef} matrixAutoUpdate={false} onUpdate={(g) => g.matrix.copy(frame)}>
-      <TilesRenderer>
+      <TilesRenderer key={`${airport.icao}:${loadId ?? 0}:${resolvedProvider.id}`}>
         <TilesPlugin plugin={TerrariumMeshPlugin} args={terrainArgs} />
         <RunwayFlattening airport={airport} frame={frame} />
         <TerrainTuning onReady={onReady} provider={resolvedProvider} />

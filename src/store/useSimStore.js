@@ -9,8 +9,19 @@
 import { create } from 'zustand';
 import { getAirport } from '../environment/airportCatalogue.js';
 import { DEFAULT_AIRPORT } from '../environment/airports.js';
+import { CONTROL_DEFAULTS } from '../simulation/telemetry.js';
 
 export const CAMERA_MODES = ['cockpit', 'chase', 'orbit', 'free'];
+
+const INITIAL_CONTROLS = {
+  throttle: CONTROL_DEFAULTS.throttle,
+  mixture: CONTROL_DEFAULTS.mixture,
+  flap: CONTROL_DEFAULTS.flap,
+  parkingBrake: CONTROL_DEFAULTS.parkingBrake,
+  magnetos: CONTROL_DEFAULTS.magnetos,
+  starter: CONTROL_DEFAULTS.starter,
+  elevatorTrim: CONTROL_DEFAULTS.elevatorTrim,
+};
 
 /**
  * Development-only bypass (`?direct=1`) so existing KHAF regression scripts and
@@ -25,11 +36,17 @@ export function isDevDirectBoot() {
 const initialDirect = isDevDirectBoot();
 
 export const useSimStore = create((set, get) => ({
-  // Pre-flight airport selection (Phase C)
+  // Pre-flight & mid-session airport lifecycle (Phase C / Phase G switching)
   // Stores only the stable ICAO identifier; full record is always resolved via
   // `getAirport()` so no duplicate airport object lives in React state.
   selectedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
   confirmedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
+  hasEnteredSimulator: initialDirect,
+  selectionOpen: !initialDirect,
+  loadGeneration: initialDirect ? 1 : 0,
+  airportLoadState: initialDirect
+    ? { loadId: 1, stage: 'relocating', detail: null, imageryMode: null }
+    : null,
 
   // Lifecycle
   status: 'loading', // loading | ready | error
@@ -44,15 +61,7 @@ export const useSimStore = create((set, get) => ({
   // Cockpit control positions that the UI needs to render (commanded values).
   // The authoritative effect of these lives in the worker; these exist so that
   // levers and switches can draw themselves.
-  controls: {
-    throttle: 0,
-    mixture: 1,
-    flap: 0,
-    parkingBrake: 1,
-    magnetos: 0,
-    starter: 0,
-    elevatorTrim: 0,
-  },
+  controls: { ...INITIAL_CONTROLS },
 
   // Application
   cameraMode: 'chase',
@@ -81,11 +90,59 @@ export const useSimStore = create((set, get) => ({
     set({ selectedAirportIcao: resolved ? resolved.icao : null });
   },
   confirmAirport: () => {
-    const { selectedAirportIcao } = get();
+    const { selectedAirportIcao, loadGeneration } = get();
     const resolved = selectedAirportIcao ? getAirport(selectedAirportIcao) : null;
     if (!resolved) return null;
-    set({ confirmedAirportIcao: resolved.icao });
+    const nextGen = loadGeneration + 1;
+    set({
+      confirmedAirportIcao: resolved.icao,
+      hasEnteredSimulator: true,
+      selectionOpen: false,
+      loadGeneration: nextGen,
+      status: 'loading',
+      error: null,
+      paused: false,
+      onGround: true,
+      engineRunning: false,
+      stallWarning: false,
+      controls: { ...INITIAL_CONTROLS },
+      airportLoadState: { loadId: nextGen, stage: 'relocating', detail: null, imageryMode: null },
+    });
     return resolved;
+  },
+  /** Leave active airport cleanly and return to selection without destroying shared session assets. */
+  requestAirportSwitch: () => {
+    const { confirmedAirportIcao, selectedAirportIcao, loadGeneration } = get();
+    set({
+      selectedAirportIcao: confirmedAirportIcao ?? selectedAirportIcao,
+      confirmedAirportIcao: null,
+      selectionOpen: true,
+      loadGeneration: loadGeneration + 1,
+      status: 'ready',
+      error: null,
+      airportLoadState: null,
+    });
+  },
+  /** Atomic select + confirm for programmatic switching / race-safety verification. */
+  beginAirportLoad: (icao) => {
+    const resolved = typeof icao === 'string' ? getAirport(icao) : null;
+    if (!resolved) return null;
+    set({ selectedAirportIcao: resolved.icao });
+    const airport = get().confirmAirport();
+    return airport ? { airport, loadId: get().loadGeneration } : null;
+  },
+  /** Commit loading progress ONLY if `loadId` still matches the active generation. */
+  setAirportLoadStage: (loadId, patch) => {
+    const cur = get();
+    if (loadId !== cur.loadGeneration) return false;
+    set({
+      airportLoadState: {
+        ...(cur.airportLoadState ?? { loadId }),
+        ...patch,
+        loadId,
+      },
+    });
+    return true;
   },
   setControl: (key, value) =>
     set((s) => ({ controls: { ...s.controls, [key]: value } })),

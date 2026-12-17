@@ -4,7 +4,7 @@
  * Owns: the simulation lifecycle, the R3F canvas, the HUD overlay.
  * Does NOT own: any aircraft state. That lives in the worker.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Stats } from '@react-three/drei';
 import * as THREE from 'three';
@@ -32,8 +32,9 @@ import { ChecklistPanel } from './ChecklistPanel.jsx';
 import { KeyboardPanel } from './KeyboardPanel.jsx';
 import { InstructorBanner, InstructorPanel } from './InstructorPanel.jsx';
 import { useAircraftAudio } from '../audio/useAircraftAudio.js';
-import { startWeather, stopWeather } from '../weather/weatherRuntime.js';
+import { startWeather, relocateWeather, stopWeather } from '../weather/weatherRuntime.js';
 import { WeatherPanel } from '../weather/WeatherPanel.jsx';
+import { navigation } from '../navigation/navigationState.js';
 
 // Phase D: Selected airport record drives origin, terrain frame, endpoint-anchored
 // runway geometry, and runway-aligned JSBSim spawn. Falls back to DEFAULT_AIRPORT (KHAF)
@@ -44,9 +45,10 @@ import { WeatherPanel } from '../weather/WeatherPanel.jsx';
  * interpolate the telemetry, then flush queued control changes. Runs before
  * other components' useFrame callbacks by virtue of render priority.
  */
-function SimulationDriver() {
+function SimulationDriver({ r3fRef }) {
   const { camera, gl, scene } = useThree();
   useEffect(() => {
+    r3fRef.current = { camera, gl, scene };
     // Dev-only handles so automated tests can project cockpit controls to
     // screen coordinates and drag the real mesh rather than guessed pixels.
     if (import.meta.env.DEV) {
@@ -60,7 +62,10 @@ function SimulationDriver() {
       window.__r3fScene = scene;
       window.__T = T;
     }
-  }, [camera, gl, scene]);
+    return () => {
+      if (r3fRef.current?.gl === gl) r3fRef.current = { camera: null, gl: null, scene: null };
+    };
+  }, [camera, gl, scene, r3fRef]);
   useFrame(() => {
     if (!simulation.ready) return;
     simulation.update();
@@ -122,36 +127,54 @@ function CockpitHints() {
   );
 }
 
-function SimulatorSession({ selectedAirport }) {
-  const airport = selectedAirport ?? DEFAULT_AIRPORT;
-  const origin = useMemo(() => originFor(airport), [airport]);
-  const spawnPosition = useMemo(() => startPositionFor(airport), [airport]);
+function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
+  const activeAirport = selectedAirport ?? null;
+  const lastAirportRef = useRef(activeAirport ?? DEFAULT_AIRPORT);
+  if (activeAirport) lastAirportRef.current = activeAirport;
+  const sceneAirport = activeAirport ?? lastAirportRef.current;
+
+  const origin = useMemo(() => originFor(sceneAirport), [sceneAirport]);
+  const spawnPosition = useMemo(
+    () => (activeAirport ? startPositionFor(activeAirport) : null),
+    [activeAirport],
+  );
 
   const status = useSimStore((s) => s.status);
   const error = useSimStore((s) => s.error);
+  const airportLoadState = useSimStore((s) => s.airportLoadState);
   const setStatus = useSimStore((s) => s.setStatus);
   const setFlag = useSimStore((s) => s.setFlag);
+  const setAirportLoadStage = useSimStore((s) => s.setAirportLoadStage);
+  const requestAirportSwitch = useSimStore((s) => s.requestAirportSwitch);
   const cameraMode = useSimStore((s) => s.cameraMode);
   const showInstruments = useSimStore((s) => s.showInstruments);
   const showPanels = useSimStore((s) => s.showPanels);
   const showDebug = useSimStore((s) => s.showDebug);
 
   const poseRef = useRef({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
-  const [booted, setBooted] = useState(false);
+  const r3fRef = useRef({ camera: null, gl: null, scene: null });
+  const lastStartedGenRef = useRef(null);
   const [instructorGuidance, setInstructorGuidance] = useState(null);
 
   useKeyboardControls();
-  useAircraftAudio();
+  useAircraftAudio(loadGeneration);
 
+  // Session-lifetime worker & audio/event bindings. Runs once on simulator
+  // entry and tears down ONLY when the app itself unmounts — never during
+  // airport switches, so JSBSim WASM, aircraft GLB and cockpit GLB stay loaded.
   useEffect(() => {
     const off = simulation.onEvent((event, value) => {
       switch (event) {
         case 'ready':
           setStatus('ready');
-          setBooted(true);
+          setAirportLoadStage(simulation._currentLoadId, { stage: 'ready' });
           break;
         case 'error':
           setStatus('error', value);
+          setAirportLoadStage(simulation._currentLoadId, {
+            stage: 'error',
+            detail: String(value ?? 'Simulation error'),
+          });
           break;
         case 'onGround':
           setFlag('onGround', value);
@@ -167,19 +190,121 @@ function SimulatorSession({ selectedAirport }) {
       }
     });
 
-    simulation.start(spawnPosition);
-    // The weather engine reads the FDM's own telemetry for position and feeds
-    // environmental properties back in. It starts immediately and simply
-    // produces nothing until the FDM reports ready.
-    startWeather({ runwayHeadingDeg: spawnPosition.runwayHeadingDeg, airport });
-    // Debug handle for the automated flight tests and the browser console.
     if (import.meta.env.DEV) {
       window.__sim = simulation;
-      window.__selectedAirport = airport;
+      window.__store = useSimStore;
+      window.__airportLifecycle = {
+        requestSwitch: () => useSimStore.getState().requestAirportSwitch(),
+        beginLoad: (icao) => useSimStore.getState().beginAirportLoad(icao),
+        getLoadState: () => {
+          const s = useSimStore.getState();
+          return {
+            loadGeneration: s.loadGeneration,
+            confirmedAirportIcao: s.confirmedAirportIcao,
+            selectionOpen: s.selectionOpen,
+            status: s.status,
+            airportLoadState: s.airportLoadState,
+          };
+        },
+        getSceneCounts: () => {
+          const scene = r3fRef.current?.scene;
+          if (!scene) return { runwayGroups: 0, structureGroups: 0, tilesGroups: 0 };
+          let runwayGroups = 0;
+          let structureGroups = 0;
+          let tilesGroups = 0;
+          scene.traverse((o) => {
+            if (o.name === 'airport-runway-group') runwayGroups++;
+            if (o.name === 'airport-structures') structureGroups++;
+            if (o.isGroup && o.constructor?.name === 'TilesGroup') tilesGroups++;
+          });
+          return { runwayGroups, structureGroups, tilesGroups };
+        },
+        getMemoryInfo: () => {
+          const gl = r3fRef.current?.gl;
+          if (!gl) return { memory: { geometries: 0, textures: 0 }, render: { calls: 0, triangles: 0 } };
+          return {
+            memory: {
+              geometries: gl.info.memory.geometries,
+              textures: gl.info.memory.textures,
+            },
+            render: {
+              calls: gl.info.render.calls,
+              triangles: gl.info.render.triangles,
+            },
+          };
+        },
+      };
+    }
+    return () => {
+      off();
+      stopWeather();
+      simulation.dispose();
+      if (import.meta.env.DEV) delete window.__airportLifecycle;
+    };
+  }, [setStatus, setFlag, setAirportLoadStage]);
+
+  // Airport activation & relocation path: pauses worker + stops weather while
+  // selection is open, and relocates the existing worker on confirm.
+  useEffect(() => {
+    if (selectionOpen || !activeAirport || !spawnPosition) {
+      simulation.pause();
+      stopWeather();
+      navigation.reset();
+      return undefined;
+    }
+
+    if (import.meta.env.DEV) {
+      window.__selectedAirport = activeAirport;
       window.__spawnPosition = spawnPosition;
     }
-    return () => { off(); stopWeather(); simulation.dispose(); };
-  }, [airport, spawnPosition, setStatus, setFlag]);
+
+    if (lastStartedGenRef.current === loadGeneration && simulation.worker) {
+      simulation.resume();
+      return undefined;
+    }
+
+    lastStartedGenRef.current = loadGeneration;
+    navigation.reset();
+    setAirportLoadStage(loadGeneration, {
+      stage: 'relocating',
+      detail: `Positioning JSBSim at ${activeAirport.icao}...`,
+    });
+
+    if (!simulation.worker) {
+      simulation.start(spawnPosition, loadGeneration);
+      startWeather({
+        runwayHeadingDeg: spawnPosition.runwayHeadingDeg,
+        airport: activeAirport,
+        loadId: loadGeneration,
+      });
+    } else {
+      simulation.relocate(spawnPosition, loadGeneration);
+      relocateWeather({
+        runwayHeadingDeg: spawnPosition.runwayHeadingDeg,
+        airport: activeAirport,
+        loadId: loadGeneration,
+      });
+    }
+
+    return () => {
+      // Cancel in-flight weather fetches if superseded before finishing.
+      if (useSimStore.getState().loadGeneration !== loadGeneration) {
+        stopWeather();
+      }
+    };
+  }, [activeAirport, spawnPosition, loadGeneration, selectionOpen, setAirportLoadStage]);
+
+  const handleTerrainStage = useCallback((patch) => {
+    setAirportLoadStage(loadGeneration, patch);
+  }, [loadGeneration, setAirportLoadStage]);
+
+  const handleTerrainReady = useCallback(() => {
+    setAirportLoadStage(loadGeneration, { stage: 'ready' });
+  }, [loadGeneration, setAirportLoadStage]);
+
+  const handleChangeAirport = useCallback(() => {
+    requestAirportSwitch();
+  }, [requestAirportSwitch]);
 
   const onPose = (position, quaternion) => {
     poseRef.current.position.copy(position);
@@ -201,64 +326,108 @@ function SimulatorSession({ selectedAirport }) {
           reading scene.fog at runtime: it was null.
         */}
         <fog attach="fog" args={['#aac4d8', 3000, 26000]} />
-        <SimulationDriver />
-        <Airport airport={airport} origin={origin} />
+        <SimulationDriver r3fRef={r3fRef} />
+        {activeAirport && !selectionOpen && (
+          <Airport
+            key={`${activeAirport.icao}:${loadGeneration}`}
+            airport={activeAirport}
+            origin={origin}
+            loadId={loadGeneration}
+            onTerrainStage={handleTerrainStage}
+            onTerrainReady={handleTerrainReady}
+          />
+        )}
         <Aircraft origin={origin} onPose={onPose} interiorView={cameraMode === 'cockpit'} />
         <CockpitRig poseRef={poseRef} />
-        <CameraRig poseRef={poseRef} />
+        <CameraRig poseRef={poseRef} resetKey={loadGeneration} />
         {showDebug && <Stats className="r3f-stats" />}
         <ShadowPolicy cameraMode={cameraMode} />
         {import.meta.env.DEV && <RenderStats />}
         {import.meta.env.DEV && <FlightTestBridge origin={origin} />}
       </Canvas>
 
-      <div className={`hud${showPanels ? '' : ' hidden'}`}>
-        {/* Airport identity and simulation status. Bottom-left, alongside the
-            FPS counter — see `.titlebar` in styles.css. */}
-        <header className={`titlebar${showDebug ? ' has-fps' : ''}`}>
-          <strong>Cessna 172S</strong>
-          <span className="dim">{airport.icao} · {airport.name} · RWY {airport.runway.designator}</span>
-          <span className={`pill ${status}`}>{status}</span>
-        </header>
+      {!selectionOpen && (
+        <div className={`hud${showPanels ? '' : ' hidden'}`}>
+          {/* Airport identity and simulation status. Bottom-left, alongside the
+              FPS counter — see `.titlebar` in styles.css. */}
+          <header className={`titlebar${showDebug ? ' has-fps' : ''}`}>
+            <strong>Cessna 172S</strong>
+            <span className="dim">{sceneAirport.icao} · {sceneAirport.name} · RWY {sceneAirport.runway.designator}</span>
+            <span className={`pill ${status}`}>{status}</span>
+            <button
+              type="button"
+              className="tiny-btn change-airport-btn"
+              data-testid="change-airport-btn"
+              onClick={handleChangeAirport}
+            >
+              Change airport
+            </button>
+          </header>
 
-        {cameraMode === 'cockpit' && !instructorGuidance && <CockpitHints />}
-        {instructorGuidance && <InstructorBanner guidance={instructorGuidance} />}
+          {cameraMode === 'cockpit' && !instructorGuidance && <CockpitHints />}
+          {instructorGuidance && <InstructorBanner guidance={instructorGuidance} />}
 
-        {/* Left rail: readouts and reference. Each panel is its own card and
-            the rail scrolls internally, so nothing is clipped off the bottom
-            of the viewport when the stack gets tall. */}
-        <div className="left-rail">
-          <TelemetryPanel />
-          {/* Weather telemetry. Sits directly beneath the flight telemetry it
-              complements, in the same card style — no new UI region. */}
-          <WeatherPanel />
-          {/* Annunciators (only when a condition is active) and the audio
-              mixer. The 3D stall light on the glareshield is untouched. */}
-          <AnnunciatorPanel />
-          {/* Procedural checklists, evaluated against actual aircraft state. */}
-          <ChecklistPanel />
+          {/* Left rail: readouts and reference. Each panel is its own card and
+              the rail scrolls internally, so nothing is clipped off the bottom
+              of the viewport when the stack gets tall. */}
+          <div className="left-rail">
+            <TelemetryPanel />
+            {/* Weather telemetry. Sits directly beneath the flight telemetry it
+                complements, in the same card style — no new UI region. */}
+            <WeatherPanel />
+            {/* Annunciators (only when a condition is active) and the audio
+                mixer. The 3D stall light on the glareshield is untouched. */}
+            <AnnunciatorPanel />
+            {/* Procedural checklists, evaluated against actual aircraft state. */}
+            <ChecklistPanel key={loadGeneration} />
+          </div>
+
+          {/* Right rail: the controls in the upper half, the keyboard
+              reference and voice instructor beneath them. */}
+          <div className="right-rail">
+            <ControlStrip onStartEngine={runStartSequence} onStopEngine={shutdownEngine} />
+            <KeyboardPanel />
+            <InstructorPanel
+              airport={sceneAirport}
+              loadGeneration={loadGeneration}
+              onGuidanceChange={setInstructorGuidance}
+            />
+          </div>
+
+          {cameraMode !== 'cockpit' && showInstruments && <InstrumentPanel />}
         </div>
+      )}
 
-        {/* Right rail: the controls in the upper half, the keyboard
-            reference and voice instructor beneath them. */}
-        <div className="right-rail">
-          <ControlStrip onStartEngine={runStartSequence} onStopEngine={shutdownEngine} />
-          <KeyboardPanel />
-          <InstructorPanel airport={airport} onGuidanceChange={setInstructorGuidance} />
-        </div>
-
-        {cameraMode !== 'cockpit' && showInstruments && <InstrumentPanel />}
-      </div>
-
-      {status !== 'ready' && (
+      {!selectionOpen && status !== 'ready' && (
         <div className="overlay">
           {status === 'error' ? (
-            <div className="err">
+            <div className="err overlay-card">
               <h2>Simulation failed to start</h2>
               <pre>{error}</pre>
+              <button
+                type="button"
+                className="tiny-btn"
+                data-testid="overlay-change-airport-btn"
+                onClick={handleChangeAirport}
+              >
+                Change airport
+              </button>
             </div>
           ) : (
-            <div>Loading JSBSim and the Cessna 172S…</div>
+            <div className="overlay-card">
+              <div>Loading {sceneAirport.icao} ({sceneAirport.name})…</div>
+              {airportLoadState?.detail && (
+                <div className="overlay-detail">{airportLoadState.detail}</div>
+              )}
+              <button
+                type="button"
+                className="tiny-btn"
+                data-testid="overlay-change-airport-btn"
+                onClick={handleChangeAirport}
+              >
+                Change airport
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -269,12 +438,15 @@ function SimulatorSession({ selectedAirport }) {
 export default function App() {
   const selectedAirportIcao = useSimStore((s) => s.selectedAirportIcao);
   const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
+  const hasEnteredSimulator = useSimStore((s) => s.hasEnteredSimulator);
+  const selectionOpen = useSimStore((s) => s.selectionOpen);
+  const loadGeneration = useSimStore((s) => s.loadGeneration);
   const selectAirport = useSimStore((s) => s.selectAirport);
   const confirmAirport = useSimStore((s) => s.confirmAirport);
 
   const confirmedAirport = confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null;
 
-  if (!confirmedAirport) {
+  if (!hasEnteredSimulator) {
     return (
       <AirportSelectionScreen
         selectedIcao={selectedAirportIcao}
@@ -284,5 +456,21 @@ export default function App() {
     );
   }
 
-  return <SimulatorSession selectedAirport={confirmedAirport} />;
+  return (
+    <>
+      <SimulatorSession
+        selectedAirport={confirmedAirport}
+        loadGeneration={loadGeneration}
+        selectionOpen={selectionOpen}
+      />
+      {selectionOpen && (
+        <AirportSelectionScreen
+          selectedIcao={selectedAirportIcao}
+          onSelectAirport={selectAirport}
+          onConfirm={() => confirmAirport()}
+          overlayMode
+        />
+      )}
+    </>
+  );
 }

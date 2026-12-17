@@ -144,6 +144,8 @@ export class WeatherEngine {
     this.activeAirport = null;
     this._metarColdTimeoutRetried = false;
     this.lastMetarQueryMode = null;
+    this._loadId = 0;
+    this._abortController = null;
     if (activeAirport) this.setActiveAirport(activeAirport);
 
     this.enabled = true;
@@ -159,6 +161,36 @@ export class WeatherEngine {
     this._ticking = false;
     this.tickCount = 0;
     this.attribution = [OPEN_METEO_ATTRIBUTION, AWC_ATTRIBUTION];
+  }
+
+  setLoadId(loadId) {
+    if (loadId != null) this._loadId = loadId;
+  }
+
+  /** Abort any in-flight HTTP fetches belonging to an abandoned airport load. */
+  cancelPending() {
+    this._loadId++;
+    this._abortController?.abort();
+    this._abortController = null;
+    this._ticking = false;
+  }
+
+  /**
+   * Relocate the WeatherEngine to a new airport cleanly without recreating
+   * its HTTP cache or worker interval. Aborts stale fetches via `loadId`.
+   */
+  relocate(airport, loadId = null) {
+    this._abortController?.abort();
+    this._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this._loadId = loadId != null ? loadId : this._loadId + 1;
+    this._ticking = false;
+    this.snapshot = null;
+    this.environment = null;
+    this.lastMetarQueryMode = null;
+    this.lastTickMs = 0;
+    this.lastPushMs = 0;
+    this._slewed = { u: null, v: null, w: null, deltaTR: null, pslPa: null };
+    this.setActiveAirport(airport);
   }
 
   /** Bind the active departure airport so nearby METAR queries use `ids=<ICAO>`. */
@@ -195,12 +227,13 @@ export class WeatherEngine {
     const state = this._readState?.();
     if (!state) return;
     this._ticking = true;
+    const tickLoadId = this._loadId;
     try {
-      await this.tick(state);
+      await this.tick(state, { loadId: tickLoadId });
     } catch (err) {
-      this._noteError(err);
+      if (tickLoadId === this._loadId) this._noteError(err);
     } finally {
-      this._ticking = false;
+      if (tickLoadId === this._loadId) this._ticking = false;
     }
   }
 
@@ -222,7 +255,13 @@ export class WeatherEngine {
    * @param {number} [state.trackDeg] ground track, for prefetch and components
    * @param {number} [state.groundSpeedMs]
    */
-  async tick(state) {
+  async tick(state, { loadId = this._loadId } = {}) {
+    const tickLoadId = loadId;
+    if (!this._abortController && typeof AbortController !== 'undefined') {
+      this._abortController = new AbortController();
+    }
+    const signal = this._abortController?.signal ?? null;
+
     const nowMs = this._now();
     const dtSec = this.lastTickMs ? Math.min(10, (nowMs - this.lastTickMs) / 1000) : 1;
     this.lastTickMs = nowMs;
@@ -241,7 +280,8 @@ export class WeatherEngine {
       ));
     }
 
-    await this.grid.ensure(state.latDeg, state.lonDeg, { prefetch });
+    await this.grid.ensure(state.latDeg, state.lonDeg, { prefetch, signal });
+    if (tickLoadId !== this._loadId || signal?.aborted) return null;
 
     const resolved = this.grid.resolve(state.latDeg, state.lonDeg);
     let conditions = resolved
@@ -273,10 +313,12 @@ export class WeatherEngine {
     if (usedFallback) {
       observation = { code: OBSERVATION.NO_MODEL, detail: null };
     } else if (this.useAviationWeather) {
-      const found = await this._nearestApplicableMetar(state, validTimeMs);
+      const found = await this._nearestApplicableMetar(state, validTimeMs, signal, tickLoadId);
+      if (tickLoadId !== this._loadId || signal?.aborted) return null;
       metar = found.metar;
       observation = found.status;
-      const adv = await this._advisories(nowMs);
+      const adv = await this._advisories(nowMs, signal);
+      if (tickLoadId !== this._loadId || signal?.aborted) return null;
       advisories = adv.list;
       advisoriesAvailable = adv.available;
     }
@@ -293,6 +335,10 @@ export class WeatherEngine {
     });
 
     const environment = this._buildEnvironment(conditions, hazardReport, dtSec, usedFallback);
+
+    // Final generation check immediately before committing environment & snapshot.
+    if (tickLoadId !== this._loadId || signal?.aborted) return null;
+
     this.environment = environment;
 
     this.snapshot = this._buildSnapshot(state, conditions, hazardReport, metar, environment, {
@@ -354,7 +400,7 @@ export class WeatherEngine {
     return { metar: null, nearestM, freshestAgeMs, sawInRange };
   }
 
-  async _nearestApplicableMetar(state, validTimeMs) {
+  async _nearestApplicableMetar(state, validTimeMs, signal = null, tickLoadId = this._loadId) {
     const none = (code, detail = null) => ({ metar: null, status: { code, detail } });
 
     if (!this.time.observationsApply(state.simTimeSec ?? 0)) {
@@ -378,11 +424,15 @@ export class WeatherEngine {
         idKey,
         () => this._fetchMetarWithColdRetry(
           () => this._fetchMetarById(icao, {
-            latDeg: state.latDeg, lonDeg: state.lonDeg, nowMs: this._now(),
+            latDeg: state.latDeg, lonDeg: state.lonDeg, nowMs: this._now(), signal,
           }),
         ),
         METAR_TTL_MS,
+        { signal },
       );
+      if (tickLoadId !== this._loadId || signal?.aborted || idRes.aborted) {
+        return none(OBSERVATION.UNREACHABLE, 'cancelled');
+      }
       if (idRes.error) this._noteError(new Error(`METAR: ${idRes.error}`));
       if (!Array.isArray(idRes.value)) {
         this.lastMetarQueryMode = 'ids';
@@ -407,10 +457,14 @@ export class WeatherEngine {
     const res = await this.cache.get(
       key,
       () => this._fetchMetarWithColdRetry(
-        () => this._fetchMetars(cellLat, cellLon, { nowMs: this._now() }),
+        () => this._fetchMetars(cellLat, cellLon, { nowMs: this._now(), signal }),
       ),
       METAR_TTL_MS,
+      { signal },
     );
+    if (tickLoadId !== this._loadId || signal?.aborted || res.aborted) {
+      return none(OBSERVATION.UNREACHABLE, 'cancelled');
+    }
     this.lastMetarQueryMode = 'bbox';
     if (res.error) this._noteError(new Error(`METAR: ${res.error}`));
     const list = res.value;
@@ -446,8 +500,14 @@ export class WeatherEngine {
     );
   }
 
-  async _advisories(nowMs) {
-    const res = await this.cache.get('sigmet:conus', () => this._fetchAdvisories({ nowMs }), SIGMET_TTL_MS);
+  async _advisories(nowMs, signal = null) {
+    const res = await this.cache.get(
+      'sigmet:conus',
+      () => this._fetchAdvisories({ nowMs, signal }),
+      SIGMET_TTL_MS,
+      { signal },
+    );
+    if (signal?.aborted || res.aborted) return { list: [], available: false };
     if (res.error) {
       this._noteError(new Error(`SIGMET: ${res.error}`));
       return { list: [], available: false };

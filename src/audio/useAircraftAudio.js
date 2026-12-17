@@ -25,8 +25,24 @@ const AUDIO_HZ = 20;
 /** Flap travel below this per second counts as stopped. */
 const FLAP_MOVING_EPS = 0.004;
 
-export function useAircraftAudio() {
+export function useAircraftAudio(resetKey = 0) {
   const ref = useRef(null);
+  const prevRef = useRef({
+    master: null, alternator: null, avionics: null,
+    magnetos: null, fuelSelector: null, flap: null, engineRunning: null,
+  });
+
+  useEffect(() => {
+    const p = prevRef.current;
+    p.master = null;
+    p.alternator = null;
+    p.avionics = null;
+    p.magnetos = null;
+    p.fuelSelector = null;
+    p.flap = null;
+    p.engineRunning = null;
+    ref.current?.warnings?.reset?.();
+  }, [resetKey]);
 
   useEffect(() => {
     const audio = createAudioManager();
@@ -39,10 +55,7 @@ export function useAircraftAudio() {
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
 
-    const prev = {
-      master: null, alternator: null, avionics: null,
-      magnetos: null, fuelSelector: null, flap: null, engineRunning: null,
-    };
+    const prev = prevRef.current;
 
     const tick = setInterval(() => {
       if (!simulation.ready) return;

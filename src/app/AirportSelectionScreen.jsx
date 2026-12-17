@@ -135,7 +135,7 @@ function AirportDetailsModal({ card, onClose }) {
   );
 }
 
-export function AirportSelectionScreen({ selectedIcao, onSelectAirport, onConfirm }) {
+export function AirportSelectionScreen({ selectedIcao, onSelectAirport, onConfirm, overlayMode = false }) {
   const cards = useMemo(() => buildAirportCards(), []);
   const [detailIcao, setDetailIcao] = useState(null);
 
@@ -145,7 +145,7 @@ export function AirportSelectionScreen({ selectedIcao, onSelectAirport, onConfir
   const hasDisputedLength = selectedCard?.dimensions.quality === QUALITY.DISPUTED;
 
   return (
-    <main className="airport-screen" data-testid="airport-selection-screen">
+    <main className={`airport-screen${overlayMode ? ' overlay-mode' : ''}`} data-testid="airport-selection-screen">
       <div className="airport-shell">
         <header className="airport-header">
           <div className="airport-brand">Cessna 172S Skyhawk · Browser Flight Simulator</div>

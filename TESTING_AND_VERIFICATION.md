@@ -5,6 +5,30 @@
 
 ---
 
+## 0E. Airport Switching & Resource Lifecycle (Verified `2026-12-16`)
+
+*Executed AFTER all Airport Switching & Resource Lifecycle edits (`SimulationClient.js`, `fdm.worker.js`, `useSimStore.js`, `App.jsx`, `AirportSelectionScreen.jsx`, `RealTerrain.jsx`, `Airport.jsx`, `AirportStructures.jsx`, `imageryProvider.js`, `weatherEngine.js`, `weatherRuntime.js`, `openMeteoProvider.js`, `aviationWeatherProvider.js`, `weatherCache.js`, `globalWeatherGrid.js`, `WeatherPanel.jsx`, `navigationState.js`, `CameraRig.jsx`, `useAircraftAudio.js`, `InstructorPanel.jsx`):*
+
+| Command / Suite | Measured Result (`2026-12-16`) | What Was Verified |
+|---|---|---|
+| `node node_modules/vite/bin/vite.js build` | **EXIT 0** (`674` modules, `452 ms`) | Production bundle compiled cleanly |
+| `npm run test:airport` | **PASSED (21/21)** *(0 failed, `145.7 ms`)* | Prior 18 checks + 3 new [`airportLifecycle.test.mjs`](scripts/airport-test/unit/airportLifecycle.test.mjs) tests (generation-token rejection, preference preservation across `requestAirportSwitch`/`beginAirportLoad`, stale weather commit blocking) |
+| `npm run test:weather` | **PASSED (113/113)** *(0 failed, `392.8 ms`)* | All offline weather unit + JSBSim checks with `AbortSignal` forwarding intact |
+| [`scripts/airport-test/verify-airport-switching.mjs`](scripts/airport-test/verify-airport-switching.mjs) | **PASSED (48/48)** *(0 failed)* | Full live browser cycle `KHAF -> KSQL -> KPAO -> EGHI -> KHAF` (JSBSim lat/lon/ground, weather ICAO/fallback `KNUQ` at `KPAO`, imagery provider, active-airport MFD, reset navigation/instructor/cockpit controls, preserved `cameraMode`/`mapRangeNm`) + interrupted `KSQL -> EGHI` race test (`ksqlDelayedRequests=1`, `loadGeneration=3`, zero leaked `KSQL` state). Measured `renderer.info`: `geometries 376->366->334->391->396`, `textures 52->79->53->52->68`, `calls 371->588->330->377->378`, `triangles 60731->112972->60483->47123->76859` across `17/31/17/11/24` terrain meshes *(note: `tilesGroups` metric reported 0 due to class name check while `terrainMeshes` confirmed active tiles; idle-unloaded `renderer.info` was not separately printed)* |
+| [`scripts/airport-test/verify-airport-selection.mjs`](scripts/airport-test/verify-airport-selection.mjs) | **PASSED (23/23)** | Landing UI cards, modal, preview `?direct=1` rejection, zero `ERR_ABORTED` |
+| [`scripts/airport-test/verify-multi-airport-spawn.mjs`](scripts/airport-test/verify-multi-airport-spawn.mjs) | **PASSED (24/24)** | All 4 airports initial spawn, runway mesh & JSBSim elevation |
+| [`scripts/airport-test/verify-multi-airport-correctness.mjs`](scripts/airport-test/verify-multi-airport-correctness.mjs) | **PASSED (25/25)** | All 4 airports imagery, flattening (`-0.15..-10.8 m`), MFD, instructor, clouds |
+| `npm run test:weather:ui` / `live` / `global` | **PASSED (20/20 · 27/27 · 23/23)** | Weather UI banners, live KHAF METAR + JSBSim coupling + low-IFR scene, 8-site global check |
+| [`scripts/verify-instruments.mjs`](scripts/verify-instruments.mjs) | **PASSED (15/15)** | PFD/MFD/6-pack readings vs JSBSim telemetry in flight |
+| [`scripts/verify-mfd-map.mjs`](scripts/verify-mfd-map.mjs) | **PASSED (8/8)** | Moving map rendering, range stepping, aircraft motion |
+| [`scripts/verify-instructor.mjs`](scripts/verify-instructor.mjs) | **PASSED (14/14)** | Layout across 3 viewports, `KeyO` mag startup, rotate/stall/steep cues |
+| [`scripts/verify-ui-layout.mjs`](scripts/verify-ui-layout.mjs) | **PASSED (114/114)** | Four-zone HUD geometry & widgets across `1920x1080`, `1600x900`, `1366x768` |
+| [`scripts/verify-phase-e.mjs`](scripts/verify-phase-e.mjs) | **PASSED (38/38)** | COM/NAV tuning, transponder, geodesic Direct-To, FPL sequencing |
+| [`scripts/verify-phase-h-checklists.mjs`](scripts/verify-phase-h-checklists.mjs) | **PASSED (14/14)** | Strict state-verified checklist logic across 9 lists / 40 formatters |
+| [`scripts/verify-controls.mjs`](scripts/verify-controls.mjs) | **FAILED (`TimeoutError` at line 24)** | `?direct=1` was added so line 22 (`__sim.ready`) & line 23 (`cockpit` click) pass; times out at [`verify-controls.mjs#L24`](scripts/verify-controls.mjs#L24) waiting on `window.__cockpitControls?.throttle` because `registerControl` (`Cockpit.jsx:66`) sits inside the dead `{!KR_COCKPIT && (...)}` branch (`Cockpit.jsx:615-642`) while active `<KrCockpit />` (`KrControls.jsx`) never populates `__cockpitControls` (plus line 80 uses legacy `ShiftLeft`) |
+
+---
+
 ## 0D. Aviation Weather Request Resilience (Verified `2026-12-16`)
 
 *Executed AFTER all METAR query, timeout/cold-start, `/wx` proxy rename, and extension-diagnostic edits (`vite.config.js`, `aviationWeatherProvider.js`, `weatherEngine.js`, `weatherRuntime.js`, `constants.js`, `App.jsx`):*
@@ -175,7 +199,7 @@ The following runtime behaviors were manually exercised and confirmed by the dev
    - `node scripts/verify-phase-e.mjs` (38 radio/geodesic nav checks)
    - `node scripts/verify-phase-g.mjs` (31 audio-node/warning checks)
    - `node scripts/verify-phase-h-checklists.mjs` (14 checklist-integrity checks)
-3. **Multi-Airport Data, Selection, Spawn & Correctness:** `npm run test:airport` (`18` unit checks), `node scripts/validate-coordinates.mjs` (all 4 catalogue airports + residuals summary), `node scripts/airport-test/verify-airport-selection.mjs` (`23` browser selection & light-UI checks), `node scripts/airport-test/verify-multi-airport-spawn.mjs` (`24` 4-airport runway/terrain/JSBSim checks), and `node scripts/airport-test/verify-multi-airport-correctness.mjs` (`25` cross-airport imagery/flattening/MFD/instructor/cloud checks). *(Note: the core KHAF cockpit suites above use the dev-only `?direct=1` query flag to enter KHAF directly.)*
+3. **Multi-Airport Data, Selection, Spawn, Correctness & Switching:** `npm run test:airport` (`21` unit checks), `node scripts/validate-coordinates.mjs` (all 4 catalogue airports + residuals summary), `node scripts/airport-test/verify-airport-selection.mjs` (`23` browser selection & light-UI checks), `node scripts/airport-test/verify-multi-airport-spawn.mjs` (`24` 4-airport runway/terrain/JSBSim checks), `node scripts/airport-test/verify-multi-airport-correctness.mjs` (`25` cross-airport imagery/flattening/MFD/instructor/cloud checks), and `node scripts/airport-test/verify-airport-switching.mjs` (`48` full 4-airport cycle, memory, reset & stale-race checks). *(Note: the core KHAF cockpit suites above use the dev-only `?direct=1` query flag to enter KHAF directly.)*
 4. **Weather Engine:** `npm run test:weather` (offline, **113** checks — run after ANY change to `src/weather/`, `telemetry.js` or `fdm.worker.js`), then `npm run test:weather:live`, `npm run test:weather:ui` and `npm run test:weather:global` when a network is available (**27 / 20 / 23**).
 5. **Production Build Check:** `node node_modules/vite/bin/vite.js build`
 6. **Full Cockpit Flight:** Preserve existing recording [`test-results/cockpit-flight/full-c172s-cockpit-flight.webm`](test-results/cockpit-flight/full-c172s-cockpit-flight.webm) as archival baseline; do not re-run routinely unless autopilot/flight-model physics change.

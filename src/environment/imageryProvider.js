@@ -125,7 +125,10 @@ const _probeCache = new Map();
  * Verify that an external imagery endpoint answers cleanly before committing the
  * tile overlay. Falls back cleanly to `TERRAIN_ONLY` when offline/unreachable.
  */
-export async function probeImageryProvider(provider, airport, { fetchImpl = globalThis.fetch, timeoutMs = 12000 } = {}) {
+export async function probeImageryProvider(provider, airport, {
+  fetchImpl = globalThis.fetch, timeoutMs = 12000, signal = null,
+} = {}) {
+  if (signal?.aborted) return { ok: false, aborted: true, provider: IMAGERY_PROVIDERS.TERRAIN_ONLY, status: 0 };
   if (!provider?.url) return { ok: true, provider, status: null };
   if (typeof fetchImpl !== 'function') return { ok: true, provider, status: null };
 
@@ -140,23 +143,35 @@ export async function probeImageryProvider(provider, airport, { fetchImpl = glob
 
   const runProbe = async () => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const onExternalAbort = () => controller?.abort();
+    if (signal && controller) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     try {
       const res = await fetchImpl(url, { method: 'GET', signal: controller?.signal });
+      if (signal?.aborted) return { ok: false, aborted: true, provider: IMAGERY_PROVIDERS.TERRAIN_ONLY, status: 0 };
       if (res.ok) return { ok: true, provider, status: res.status };
       return { ok: false, provider: IMAGERY_PROVIDERS.TERRAIN_ONLY, status: res.status };
     } catch {
-      return { ok: false, provider: IMAGERY_PROVIDERS.TERRAIN_ONLY, status: 0 };
+      return {
+        ok: false,
+        aborted: Boolean(signal?.aborted),
+        provider: IMAGERY_PROVIDERS.TERRAIN_ONLY,
+        status: 0,
+      };
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && controller) signal.removeEventListener('abort', onExternalAbort);
     }
   };
 
   if (!useCache) return runProbe();
 
   const promise = runProbe().then((result) => {
-    if (!result.ok) _probeCache.delete(cacheKey);
+    if (!result.ok || result.aborted) _probeCache.delete(cacheKey);
     return result;
   });
   _probeCache.set(cacheKey, promise);

@@ -41,8 +41,13 @@ export const SIGMET_TIMEOUT_MS = 20000;
 
 const KT_TO_MS = 0.514444;
 
-async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
+async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 15000, signal = null } = {}) {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
@@ -51,9 +56,11 @@ async function awcJson(path, { fetchImpl = globalThis.fetch, timeoutMs = 15000 }
       headers: { Accept: 'application/json' },
     });
   } catch (err) {
+    if (signal?.aborted) throw err;
     throw new Error(`AWC request failed: ${err?.name === 'AbortError' ? `timeout after ${timeoutMs} ms` : err?.message ?? err}`);
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
   if (!res.ok) {
     if (res.status === 403) {
@@ -242,19 +249,19 @@ function normaliseMetarRows(rows, { latDeg = null, lonDeg = null, nowMs = Date.n
  * Used while operating near the active airport before falling back to bbox.
  */
 export async function fetchMetarById(icao, {
-  latDeg = null, lonDeg = null, fetchImpl, timeoutMs = METAR_ID_TIMEOUT_MS, nowMs = Date.now(),
+  latDeg = null, lonDeg = null, fetchImpl, timeoutMs = METAR_ID_TIMEOUT_MS, nowMs = Date.now(), signal = null,
 } = {}) {
   const clean = String(icao ?? '').trim().toUpperCase();
   if (!clean) return [];
   const rows = await awcJson(
     `/metar?ids=${encodeURIComponent(clean)}&format=json`,
-    { fetchImpl, timeoutMs },
+    { fetchImpl, timeoutMs, signal },
   );
   return normaliseMetarRows(rows, { latDeg, lonDeg, nowMs });
 }
 
 export async function fetchMetarsNear(latDeg, lonDeg, {
-  radiusDeg = 0.6, fetchImpl, timeoutMs = METAR_BBOX_TIMEOUT_MS, nowMs = Date.now(), hours = 2,
+  radiusDeg = 0.6, fetchImpl, timeoutMs = METAR_BBOX_TIMEOUT_MS, nowMs = Date.now(), hours = 2, signal = null,
 } = {}) {
   const lat0 = Math.max(-90, latDeg - radiusDeg);
   const lat1 = Math.min(90, latDeg + radiusDeg);
@@ -267,7 +274,7 @@ export async function fetchMetarsNear(latDeg, lonDeg, {
   const bbox = `${lat0.toFixed(3)},${lon0.toFixed(3)},${lat1.toFixed(3)},${lon1.toFixed(3)}`;
   const rows = await awcJson(
     `/metar?bbox=${encodeURIComponent(bbox)}&format=json&hours=${hours}`,
-    { fetchImpl, timeoutMs },
+    { fetchImpl, timeoutMs, signal },
   );
 
   return normaliseMetarRows(rows, { latDeg, lonDeg, nowMs });
@@ -318,8 +325,8 @@ export async function fetchTafs(icaoIds, { fetchImpl, timeoutMs } = {}) {
  * list means "no US advisory service here", NOT "no hazards" — a distinction
  * the hazard engine is careful to preserve.
  */
-export async function fetchAirSigmets({ fetchImpl, timeoutMs = SIGMET_TIMEOUT_MS, nowMs = Date.now() } = {}) {
-  const rows = await awcJson('/airsigmet?format=json', { fetchImpl, timeoutMs });
+export async function fetchAirSigmets({ fetchImpl, timeoutMs = SIGMET_TIMEOUT_MS, nowMs = Date.now(), signal = null } = {}) {
+  const rows = await awcJson('/airsigmet?format=json', { fetchImpl, timeoutMs, signal });
   return rows.filter(Boolean).map((r) => ({
     kind: String(r.airSigmetType ?? 'SIGMET').toUpperCase(),
     quality: QUALITY.OBSERVED,

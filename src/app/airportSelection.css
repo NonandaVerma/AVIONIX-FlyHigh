@@ -27,6 +27,12 @@
   padding: 36px 32px 28px;
 }
 
+.airport-screen.overlay-mode {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
 .airport-shell {
   max-width: 1380px;
   min-height: 100%;

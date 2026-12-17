@@ -35,7 +35,7 @@ export function InstructorBanner({ guidance }) {
   );
 }
 
-export function InstructorPanel({ airport = null, onGuidanceChange }) {
+export function InstructorPanel({ airport = null, loadGeneration = 0, onGuidanceChange }) {
   const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
   const activeAirport = useMemo(
     () => airport ?? (confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null) ?? DEFAULT_AIRPORT,
@@ -47,17 +47,29 @@ export function InstructorPanel({ airport = null, onGuidanceChange }) {
   const [guidance, setGuidance] = useState(null);
 
   const engineRef = useRef(null);
-  const engineIcaoRef = useRef(null);
+  const engineKeyRef = useRef(null);
   const advisorRef = useRef(null);
   const [wx, setWx] = useState({ advisories: [], status: null });
   const chimeOnRef = useRef(chimeOn);
   chimeOnRef.current = chimeOn;
 
-  if (!engineRef.current || engineIcaoRef.current !== activeAirport.icao) {
+  const instanceKey = `${activeAirport.icao}:${loadGeneration}`;
+  if (!engineRef.current || engineKeyRef.current !== instanceKey) {
     engineRef.current = createInstructorEngine(activeAirport);
-    engineIcaoRef.current = activeAirport.icao;
+    engineKeyRef.current = instanceKey;
   }
   if (!advisorRef.current) advisorRef.current = createWeatherAdvisor();
+
+  // Reset weather advisor latches/timers and instructor cues whenever the
+  // airport or session load generation changes.
+  useEffect(() => {
+    advisorRef.current?.reset();
+    setActive(false);
+    setGuidance(null);
+    setWx({ advisories: [], status: null });
+    onGuidanceChange?.(null);
+    clearPatternFromMfd();
+  }, [instanceKey, onGuidanceChange]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -70,7 +82,7 @@ export function InstructorPanel({ airport = null, onGuidanceChange }) {
         engine,
       };
     }
-  }, [chimeOn, active]);
+  }, [chimeOn, active, instanceKey]);
 
   useEffect(() => {
     const engine = engineRef.current;

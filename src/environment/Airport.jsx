@@ -57,7 +57,13 @@ function RunwayMarkings({ length, width }) {
   );
 }
 
-export function Airport({ airport = DEFAULT_AIRPORT, origin = null }) {
+export function Airport({
+  airport = DEFAULT_AIRPORT,
+  origin = null,
+  loadId = null,
+  onTerrainStage,
+  onTerrainReady,
+}) {
   const useRealTerrain = useSimStore((s) => s.useRealTerrain);
   const resolvedOrigin = useMemo(() => origin ?? originFor(airport), [airport, origin]);
   const rwyGeom = useMemo(
@@ -101,7 +107,12 @@ export function Airport({ airport = DEFAULT_AIRPORT, origin = null }) {
       */}
       {useRealTerrain ? (
         <Suspense fallback={<Terrain />}>
-          <RealTerrain airport={airport} />
+          <RealTerrain
+            airport={airport}
+            loadId={loadId}
+            onStageChange={onTerrainStage}
+            onReady={onTerrainReady}
+          />
         </Suspense>
       ) : (
         <>
@@ -113,6 +124,7 @@ export function Airport({ airport = DEFAULT_AIRPORT, origin = null }) {
       {/* Phase D: Runway centred at endpoint midpoint in local ENU and oriented
           along the true endpoint vector (le at +lengthM/2, he at -lengthM/2). */}
       <group
+        name="airport-runway-group"
         position={[rwyGeom.centerEnu.x, 0, rwyGeom.centerEnu.z]}
         rotation={[0, -rwyGeom.headingRad, 0]}
       >

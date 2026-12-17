@@ -101,7 +101,23 @@ export function WeatherPanel() {
       const snap = weather.snapshot;
 
       if (!snap) {
-        if (headRef.current) headRef.current.textContent = 'waiting';
+        if (headRef.current) {
+          headRef.current.textContent = 'waiting';
+          headRef.current.className = 'wx-cat';
+        }
+        if (obsRef.current) {
+          obsRef.current.textContent = '';
+          obsRef.current.className = 'wx-obs wx-obs-ok';
+        }
+        if (sourceRef.current) sourceRef.current.textContent = '';
+        if (posRef.current) posRef.current.textContent = '';
+        for (let i = 0; i < ROWS.length; i++) {
+          if (valueRefs.current[i]) valueRefs.current[i].textContent = DASH;
+          if (dotRefs.current[i]) {
+            dotRefs.current[i].textContent = '';
+            dotRefs.current[i].className = 'wx-q';
+          }
+        }
         return;
       }
 

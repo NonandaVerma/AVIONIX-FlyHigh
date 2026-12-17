@@ -47,6 +47,7 @@ export class SimulationClient {
     this._dirty = false;
     this._listeners = new Set();
     this._lastMessageAt = 0;
+    this._currentLoadId = 0;
   }
 
   /** @param {(event: string, value: any) => void} fn */
@@ -58,10 +59,13 @@ export class SimulationClient {
     for (const fn of this._listeners) fn(event, value);
   }
 
-  async start(startPosition) {
+  async start(startPosition, loadId = 0) {
     // Idempotent: React StrictMode mounts effects twice in development, and a
     // second FDM worker would be a second authoritative aircraft state.
     if (this.worker) return;
+    this._currentLoadId = loadId;
+    this.ready = false;
+    this.error = null;
 
     this.worker = new Worker(new URL('../workers/fdm.worker.js', import.meta.url), {
       type: 'module',
@@ -70,6 +74,7 @@ export class SimulationClient {
     this.worker.onmessage = ({ data }) => {
       switch (data.type) {
         case 'ready':
+          if (data.loadId != null && data.loadId !== this._currentLoadId) return;
           this.ready = true;
           // Which JSBSim configuration actually loaded. Reported by the worker
           // rather than assumed by the client, so a verification run can prove
@@ -82,7 +87,21 @@ export class SimulationClient {
           this.worker.postMessage({ type: 'start' });
           break;
 
+        case 'relocated':
+          // Strict generation check immediately before committing relocated telemetry.
+          if (data.loadId != null && data.loadId !== this._currentLoadId) return;
+          this.latest.set(data.telemetry);
+          this.previous.set(data.telemetry);
+          this.current.set(data.telemetry);
+          this.ready = true;
+          this.worker.postMessage({ type: 'start' });
+          this._emit('relocated', { loadId: data.loadId, origin: data.origin });
+          this._emit('ready', true);
+          break;
+
         case 'telemetry': {
+          // Discard pre-relocation batches that were already in transit.
+          if (!this.ready) return;
           this.previous.set(this.latest);
           this.latest.set(data.buffer);
           this.alpha = data.alpha;
@@ -122,7 +141,28 @@ export class SimulationClient {
     const requested = typeof location !== 'undefined'
       ? new URLSearchParams(location.search).get('aircraft')
       : null;
-    this.worker.postMessage({ type: 'init', payload: startPosition, aircraft: requested || undefined });
+    this.worker.postMessage({
+      type: 'init',
+      payload: startPosition,
+      aircraft: requested || undefined,
+      loadId,
+    });
+  }
+
+  /**
+   * Relocate the running JSBSim worker to a new airport start position without
+   * reloading the WASM binary or aircraft XMLs. Stale responses carrying an
+   * earlier `loadId` are discarded before telemetry state commits.
+   */
+  async relocate(startPosition, loadId) {
+    this._currentLoadId = loadId;
+    if (!this.worker) return this.start(startPosition, loadId);
+    this.ready = false;
+    this.error = null;
+    this.controls = { ...CONTROL_DEFAULTS };
+    this._dirty = false;
+    this.worker.postMessage({ type: 'pause' });
+    this.worker.postMessage({ type: 'relocate', payload: startPosition, loadId });
   }
 
   /**

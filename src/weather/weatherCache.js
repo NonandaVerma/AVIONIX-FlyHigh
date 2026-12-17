@@ -128,7 +128,7 @@ export class WeatherCache {
    *   `status` is the caller's cue for how to label the data. `value` is null
    *   only when nothing usable exists at all.
    */
-  async get(key, loader, ttlMs) {
+  async get(key, loader, ttlMs, { signal = null } = {}) {
     const entry = this.peek(key);
 
     if (entry && entry.value !== undefined && this._now() - entry.storedAt <= entry.ttlMs) {
@@ -171,6 +171,9 @@ export class WeatherCache {
         this.set(key, value, ttlMs);
         return this._result(this._entries.get(key));
       } catch (err) {
+        if (signal?.aborted) {
+          return { value: null, status: 'missing', ageMs: Infinity, aborted: true, error: 'aborted' };
+        }
         this._noteFailure(key, err?.message ?? String(err));
         const old = this._entries.get(key);
         if (old && old.value !== undefined) {

@@ -158,7 +158,7 @@ function useZoom(mode, enabled) {
   return zoom;
 }
 
-export function CameraRig({ poseRef }) {
+export function CameraRig({ poseRef, resetKey = 0 }) {
   const mode = useSimStore((s) => s.cameraMode);
   const { camera } = useThree();
   const look = useHeadLook(mode === 'cockpit' || mode === 'chase');
@@ -170,6 +170,15 @@ export function CameraRig({ poseRef }) {
   const lookQuat = useRef(new THREE.Quaternion()).current;
   const lookEuler = useRef(new THREE.Euler(0, 0, 0, 'YXZ')).current;
   const initialised = useRef(false);
+
+  // Re-snap chase/cockpit camera onto the relocated aircraft without changing `cameraMode`.
+  useEffect(() => {
+    initialised.current = false;
+    look.current.yaw = 0;
+    look.current.pitch = 0;
+    look.current.targetYaw = 0;
+    look.current.targetPitch = 0;
+  }, [resetKey, look]);
 
   /** Mode transition: 0..1, eased, so switching views is not a hard cut. */
   const blend = useRef({ from: mode, t: 1 });

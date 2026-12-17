@@ -122,6 +122,12 @@ export const navigation = {
     state.activeLeg = 0;
     state.legOrigin = null;
   },
+  reset() {
+    state.directTo = null;
+    state.plan = [];
+    state.activeLeg = 0;
+    state.legOrigin = null;
+  },
   setActiveLeg(i) {
     if (i < 0 || i >= state.plan.length) return false;
     state.activeLeg = i;

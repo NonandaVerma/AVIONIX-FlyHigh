@@ -78,6 +78,7 @@ const DEFAULT_AIRCRAFT = 'c172s';
 let aircraft = AIRCRAFT[DEFAULT_AIRCRAFT];
 
 let sdk = null;
+let initPromise = null;
 let timer = null;
 let accumulator = 0;
 let lastWall = 0;
@@ -131,7 +132,7 @@ const S = (k, v) => sdk.setPropertyValue(k, v);
 
 // ── Initialisation ──────────────────────────────────────────────────────────
 
-async function init(startPosition, aircraftId) {
+async function init(startPosition, aircraftId, loadId = 0) {
   // An unknown id must fail loudly rather than silently flying the default: a
   // test that believes it measured the candidate but measured production
   // would be worse than no test at all.
@@ -166,7 +167,7 @@ async function init(startPosition, aircraftId) {
   sdk.setDt(DT);
   resetToStart();
 
-  post('ready', { simRate: SIM_RATE, telemetry: snapshot(), aircraft: aircraft.model });
+  post('ready', { simRate: SIM_RATE, telemetry: snapshot(), aircraft: aircraft.model, loadId });
 }
 
 /** Place the aircraft at the runway threshold, cold and dark, brakes set. */
@@ -380,7 +381,26 @@ self.onmessage = async ({ data }) => {
   try {
     switch (data.type) {
       case 'init':
-        await init(data.payload, data.aircraft);
+        initPromise = init(data.payload, data.aircraft, data.loadId ?? 0);
+        await initPromise;
+        break;
+
+      case 'relocate':
+        if (initPromise) await initPromise;
+        if (!sdk) throw new Error('Cannot relocate before JSBSim SDK initialised');
+        paused = true;
+        clearInterval(timer);
+        timer = null;
+        accumulator = 0;
+        lastWall = 0;
+        Object.assign(environment, ENVIRONMENT_DEFAULTS);
+        origin = data.payload;
+        resetToStart();
+        post('relocated', {
+          loadId: data.loadId ?? null,
+          origin,
+          telemetry: snapshot(),
+        });
         break;
 
       case 'start':

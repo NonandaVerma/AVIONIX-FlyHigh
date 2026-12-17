@@ -125,7 +125,7 @@ export class GlobalWeatherGrid {
    * @param {Array<{latDeg:number, lonDeg:number}>} [opts.prefetch] extra points
    *   (e.g. a few minutes ahead on track) whose nodes should also be loaded.
    */
-  async ensure(latDeg, lonDeg, { prefetch = [] } = {}) {
+  async ensure(latDeg, lonDeg, { prefetch = [], signal = null } = {}) {
     const wanted = new Map();
     const add = (c) => {
       const k = this._key(c.latDeg, c.lonDeg);
@@ -169,18 +169,19 @@ export class GlobalWeatherGrid {
     const batches = [];
     for (let i = 0; i < missing.length; i += BATCH) batches.push(missing.slice(i, i + BATCH));
 
-    await Promise.allSettled(batches.map((batch) => this._loadBatch(batch)));
+    await Promise.allSettled(batches.map((batch) => this._loadBatch(batch, signal)));
   }
 
-  async _loadBatch(batch) {
+  async _loadBatch(batch, signal = null) {
     const promise = (async () => {
       // One batch == one HTTP request, however many nodes it carries.
       this.cache.stats.fetches++;
       this.cache.stats.gridNodesFetched = (this.cache.stats.gridNodesFetched ?? 0) + batch.length;
       const columns = await this._fetchColumns(
         batch.map((n) => ({ latDeg: n.latDeg, lonDeg: n.lonDeg })),
-        { now: this._now, model: this.model },
+        { now: this._now, model: this.model, signal },
       );
+      if (signal?.aborted) return columns;
       for (let i = 0; i < batch.length; i++) {
         // Store the node under the LATTICE coordinate we asked for, not the
         // provider's nearest-cell centre. Otherwise two aircraft positions
@@ -196,10 +197,12 @@ export class GlobalWeatherGrid {
       await promise;
       this.lastError = null;
     } catch (err) {
-      this.lastError = err?.message ?? String(err);
-      // Record the failure against each node so the cache's backoff applies
-      // and an unreachable provider is not retried once a second.
-      for (const n of batch) this.cache._noteFailure(n.key);
+      if (!signal?.aborted) {
+        this.lastError = err?.message ?? String(err);
+        // Record the failure against each node so the cache's backoff applies
+        // and an unreachable provider is not retried once a second.
+        for (const n of batch) this.cache._noteFailure(n.key);
+      }
     } finally {
       for (const n of batch) this._pending.delete(n.key);
     }

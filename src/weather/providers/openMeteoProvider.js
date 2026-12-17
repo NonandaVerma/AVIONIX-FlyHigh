@@ -269,19 +269,27 @@ export async function fetchColumns(points, {
   timeoutMs = 12000,
   now = () => Date.now(),
   model = null,
+  signal = null,
 } = {}) {
   if (!points.length) return [];
   const url = buildRequestUrl(points, { model });
 
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
     res = await fetchImpl(url, { signal: controller.signal });
   } catch (err) {
+    if (signal?.aborted) throw err;
     throw new Error(`Open-Meteo request failed: ${err?.name === 'AbortError' ? `timeout after ${timeoutMs} ms` : err?.message ?? err}`);
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
 
   if (!res.ok) {

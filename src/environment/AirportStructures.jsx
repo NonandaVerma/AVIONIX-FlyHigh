@@ -82,7 +82,7 @@ export function AirportStructures({ runway, realTerrain = false }) {
   const taxiwayX = widthM / 2 + 70;
 
   return (
-    <group>
+    <group name="airport-structures">
       {/* Parallel taxiway */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[taxiwayX, 0.015, 0]} receiveShadow>
         <planeGeometry args={[18, lengthM * 0.8]} />
