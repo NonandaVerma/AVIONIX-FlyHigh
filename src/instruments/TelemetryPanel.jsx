@@ -12,6 +12,7 @@
 import { useEffect, useRef } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
+import { usePanelCollapse } from '../app/usePanelCollapse.js';
 import { msToKt, mToFt, msToFpm, radToDeg, wrap360 } from '../utils/units.js';
 import { useSimStore } from '../store/useSimStore.js';
 
@@ -63,11 +64,18 @@ export function TelemetryPanel() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  const [open, toggle] = usePanelCollapse('telemetry', true);
+
   return (
-    <div className="panel telemetry">
+    <div className={`panel telemetry${open ? '' : ' collapsed'}`}>
       <div className="panel-head">
         <span>TELEMETRY</span>
-        <span className="dim" ref={statusRef}>—</span>
+        <span className="head-right">
+          <span className="dim" ref={statusRef}>—</span>
+          <button className="tiny-btn" onClick={toggle} data-testid="toggle-telemetry">
+            {open ? 'hide' : 'show'}
+          </button>
+        </span>
       </div>
 
       <div className="flags">

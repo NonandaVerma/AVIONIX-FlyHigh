@@ -624,3 +624,109 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
 /* An unreachable provider is a fault, not a quiet day — colour it as one. */
 .wx-obs-unreachable { color: #ffb4b4; background: #3a1414; border-color: #6e2f2f; }
 .wx-obs-no_model    { color: #ffb4b4; background: #3a1414; border-color: #6e2f2f; }
+
+/* ── External hardware link panel ────────────────────────────────────────
+   Reuses the existing .panel card. Only the status badge carries colour of
+   its own, because the one thing a pilot must read at a glance is whether
+   the link is actually delivering data. */
+.hardware-panel .hw-head-right { display: flex; align-items: center; gap: 6px; }
+.hw-status { font-size: 9px; letter-spacing: .05em; padding: 1px 4px; border-radius: 2px;
+             border: 1px solid #3a4450; color: var(--dim); }
+.hw-status-connected    { color: #7fe0a8; border-color: #1d5c38; background: #0f2a1b; }
+.hw-status-connecting   { color: #8fc8f0; border-color: #2d5a7e; background: #10283a; }
+/* STALE is deliberately NOT green: connected but receiving nothing is broken. */
+.hw-status-stale        { color: #f0b37f; border-color: #7e522d; background: #3a2810; }
+.hw-status-error        { color: #fff;    border-color: var(--bad); background: #5c1d1d; }
+.hw-status-disconnected { color: var(--dim); }
+
+.hw-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.hw-error { font-size: 10px; line-height: 1.35; margin-top: 4px; padding: 4px 6px;
+            border-radius: 3px; color: #ffb4b4; background: #3a1414; border: 1px solid #6e2f2f; }
+.hw-notice { font-size: 10px; line-height: 1.35; margin-top: 4px; padding: 4px 6px;
+             border-radius: 3px; color: #f0b37f; background: #3a2810; border: 1px solid #7e522d; }
+
+.hw-table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+.hw-table td { padding: 1px 0; font-size: 11px; }
+.hw-table td.val { text-align: right; font-variant-numeric: tabular-nums;
+                   color: var(--fg); padding-right: 10px; }
+
+.hw-settings { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+.hw-field { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.hw-field span { font-size: 10px; color: var(--dim); width: 62px; flex: none; }
+.hw-field input { flex: 1; min-width: 0; font-size: 10px; padding: 2px 4px;
+                  background: #10151a; color: var(--fg); border: 1px solid var(--line);
+                  border-radius: 2px; font-family: inherit; }
+.hw-field input:disabled { opacity: .5; }
+.hw-note { margin-top: 4px; line-height: 1.35; opacity: .75; }
+
+/* ── Hardware setup card (airport selection screen) ──────────────────────
+   Light theme to match the selection screen, not the dark HUD. Same link
+   singleton as the in-flight HARDWARE panel — this is a second door to it. */
+.hardware-setup {
+  background: #fff; border: 1px solid #dfe3e8; border-radius: 10px;
+  padding: 14px 18px; margin: 0 0 20px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+}
+.hwc-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.hwc-title { font-size: 14px; font-weight: 600; color: #101828; display: flex; align-items: center; gap: 8px; }
+.hwc-optional {
+  font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em;
+  color: #667085; background: #f2f4f7; border: 1px solid #e4e7ec;
+  border-radius: 10px; padding: 1px 7px;
+}
+.hwc-sub { font-size: 12px; color: #667085; margin-top: 2px; }
+.hwc-right { display: flex; align-items: center; gap: 8px; }
+
+.hwc-status {
+  font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 12px;
+  border: 1px solid #e4e7ec; background: #f9fafb; color: #475467;
+}
+.hwc-status-connected { color: #027a48; background: #ecfdf3; border-color: #abefc6; }
+.hwc-status-connecting { color: #175cd3; background: #eff8ff; border-color: #b2ddff; }
+/* "No data" is a warning, not a success: connected but receiving nothing. */
+.hwc-status-stale { color: #b54708; background: #fffaeb; border-color: #fedf89; }
+.hwc-status-error { color: #b42318; background: #fef3f2; border-color: #fecdca; }
+
+.hwc-btn {
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  padding: 6px 14px; border-radius: 7px;
+  border: 1px solid #d0d5dd; background: #fff; color: #344054;
+}
+.hwc-btn:hover:not(:disabled) { background: #f9fafb; }
+.hwc-btn:disabled { opacity: .55; cursor: default; }
+.hwc-btn-quiet { border-color: transparent; color: #667085; }
+
+.hwc-error {
+  margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font-size: 12px;
+  color: #b42318; background: #fef3f2; border: 1px solid #fecdca;
+}
+.hwc-live {
+  margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font-size: 12px;
+  color: #027a48; background: #ecfdf3; border: 1px solid #abefc6;
+  font-variant-numeric: tabular-nums;
+}
+.hwc-live b { font-weight: 600; }
+
+.hwc-settings { margin-top: 12px; border-top: 1px solid #eaecf0; padding-top: 12px; }
+.hwc-field { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.hwc-field span { font-size: 12px; color: #475467; width: 92px; flex: none; }
+.hwc-field input {
+  flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 6px 9px;
+  border: 1px solid #d0d5dd; border-radius: 6px; background: #fff; color: #101828;
+}
+.hwc-field input:disabled { background: #f9fafb; color: #667085; }
+.hwc-note { margin: 8px 0 0; font-size: 11px; line-height: 1.45; color: #667085; }
+.hwc-hint { margin-top: 10px; }
+
+@media (max-width: 720px) {
+  .hwc-main { align-items: flex-start; flex-direction: column; }
+  .hwc-right { width: 100%; }
+}
+
+/* ── Collapsible panels ──────────────────────────────────────────────────
+   The rails had grown until the cards covered most of the viewport. Rather
+   than restructure every panel's JSX, a collapsed card hides everything
+   except its header — one rule, no layout surgery, and the header keeps
+   showing the status line so a folded panel is still informative. */
+.panel.collapsed > *:not(.panel-head) { display: none; }
+.panel-head .head-right { display: flex; align-items: center; gap: 6px; }

@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { QUALITY } from '../environment/airportCatalogue.js';
+import { HardwareSetupCard } from './HardwareSetupCard.jsx';
 import { DEFAULT_AIRPORT } from '../environment/airports.js';
 import { buildAirportCards } from './airportSelectionModel.js';
 import './airportSelection.css';
@@ -159,6 +160,11 @@ export function AirportSelectionScreen({ selectedIcao, onSelectAirport, onConfir
           <h1 className="airport-title">Choose Your Departure Airport</h1>
           <p className="airport-subtitle">Select an airport to begin your flight experience.</p>
         </header>
+
+        {/* Optional external hardware. Placed before the field list because
+            this is where you set up your gear — but it gates nothing: see the
+            comment in HardwareSetupCard.jsx for why it must stay optional. */}
+        <HardwareSetupCard />
 
         <section className="airport-grid" aria-label="Available departure airports">
           {cards.map((card) => {

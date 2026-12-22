@@ -18,7 +18,10 @@ import { AxisControl } from './AxisControl.jsx';
 
 const FLAP_DETENTS = [0, 1 / 3, 2 / 3, 1];
 
+import { usePanelCollapse } from './usePanelCollapse.js';
+
 export function ControlStrip({ onStartEngine, onStopEngine }) {
+  const [open, toggle] = usePanelCollapse('controls', true);
   const controls = useSimStore((s) => s.controls);
   const setControl = useSimStore((s) => s.setControl);
   const engineRunning = useSimStore((s) => s.engineRunning);
@@ -57,8 +60,13 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
   const release = (e) => e.currentTarget.blur();
 
   return (
-    <div className="panel controls">
-      <div className="panel-head"><span>CONTROLS</span></div>
+    <div className={`panel controls${open ? '' : ' collapsed'}`}>
+      <div className="panel-head">
+        <span>CONTROLS</span>
+        <button className="tiny-btn" onClick={toggle} data-testid="toggle-controls">
+          {open ? 'hide' : 'show'}
+        </button>
+      </div>
 
       <label className="row">
         <span className="dim">Throttle</span>

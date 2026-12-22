@@ -1,0 +1,502 @@
+{
+  "format": "velxio-project",
+  "version": 1,
+  "exportedAt": "2026-12-22T08:58:34.112Z",
+  "boards": [
+    {
+      "id": "esp32",
+      "boardKind": "esp32",
+      "x": -169.11980194216846,
+      "y": 93.71564396881095,
+      "rotation": 180,
+      "activeFileGroupId": "group-esp32",
+      "languageMode": "arduino",
+      "serialBaudRate": 0,
+      "libraries": [
+        "WiFi",
+        "MQTT",
+        "PubSubClient"
+      ]
+    }
+  ],
+  "fileGroups": {
+    "group-esp32": [
+      {
+        "name": "sketch.ino",
+        "content": "\n/*\n  ==========================================\n  FLIGHT SIMULATOR\n  ESP32 Virtual Hardware + MQTT\n  ==========================================\n\n  Hardware mapping:\n  Roll     -> GPIO 32\n  Pitch    -> GPIO 33\n  Throttle -> GPIO 34\n  Brake    -> GPIO 4\n\n  WiFi:\n  SSID     -> Velxio-GUEST\n\n  MQTT Broker:\n  IP       -> 192.168.2.214\n  Port     -> 1883\n*/\n\n#include <WiFi.h>\n#include <PubSubClient.h>\n\n// ==========================================\n// WiFi Configuration\n// ==========================================\n\nconst char* WIFI_SSID = \"Velxio-GUEST\";\n\n// ==========================================\n// MQTT Configuration\n// ==========================================\n\nconst char* MQTT_BROKER = \"192.168.2.214\";\nconst int MQTT_PORT = 1883;\n\nconst char* MQTT_USERNAME = \"flight_simulator_esp32\";\n\n// Enter your MQTT publisher account password locally.\nconst char* MQTT_PASSWORD = \"admin@123\";\n\nconst char* MQTT_TOPIC = \"flight-simulator/controls/state\";\n\n// ==========================================\n// Hardware Pins\n// ==========================================\n\nconst int rollPin = 32;\nconst int pitchPin = 33;\nconst int throttlePin = 34;\nconst int brakePin = 4;\n\n// ==========================================\n// Network Clients\n// ==========================================\n\nWiFiClient wifiClient;\nPubSubClient mqttClient(wifiClient);\n\n// ==========================================\n// Connect to WiFi\n// ==========================================\n\nvoid connectWiFi() {\n\n  Serial.println();\n  Serial.println(\"Connecting to Velxio WiFi...\");\n\n  WiFi.mode(WIFI_STA);\n  WiFi.begin(WIFI_SSID);\n\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n\n  Serial.println();\n  Serial.println(\"WiFi Connected!\");\n\n  Serial.print(\"ESP32 IP: \");\n  Serial.println(WiFi.localIP());\n}\n\n// ==========================================\n// Connect to MQTT Broker\n// ==========================================\n\nvoid connectMQTT() {\n\n  while (!mqttClient.connected()) {\n\n    Serial.println(\"Connecting to Mosquitto...\");\n\n    if (mqttClient.connect(\n          \"flight-simulator-esp32\",\n          MQTT_USERNAME,\n          MQTT_PASSWORD\n        )) {\n\n      Serial.println(\"MQTT Connected Successfully!\");\n\n    } else {\n\n      Serial.print(\"MQTT connection failed. State: \");\n      Serial.println(mqttClient.state());\n\n      Serial.println(\"Retrying in 3 seconds...\");\n      delay(3000);\n    }\n  }\n}\n\n// ==========================================\n// Setup\n// ==========================================\n\nvoid setup() {\n\n  Serial.begin(115200);\n\n  analogReadResolution(12);\n  pinMode(brakePin, INPUT_PULLUP);\n\n  Serial.println();\n  Serial.println(\"================================\");\n  Serial.println(\"FLIGHT SIMULATOR\");\n  Serial.println(\"ESP32 MQTT Hardware Started\");\n  Serial.println(\"================================\");\n\n  connectWiFi();\n\n  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);\n\n  connectMQTT();\n}\n\n// ==========================================\n// Main Loop\n// ==========================================\n\nvoid loop() {\n\n  // Maintain WiFi connection\n  if (WiFi.status() != WL_CONNECTED) {\n    Serial.println(\"WiFi disconnected. Reconnecting...\");\n    connectWiFi();\n  }\n\n  // Maintain MQTT connection\n  if (!mqttClient.connected()) {\n    connectMQTT();\n  }\n\n  mqttClient.loop();\n\n  // Read potentiometers\n  int rollRaw = analogRead(rollPin);\n  int pitchRaw = analogRead(pitchPin);\n  int throttleRaw = analogRead(throttlePin);\n\n // Read brake button\n  int brakeRaw = digitalRead(brakePin);\n  int brake = (brakeRaw == LOW) ? 1 : 0;\n\n  // Debug brake input\n  Serial.print(\"Brake GPIO Raw: \");\n  Serial.print(brakeRaw);\n\n  Serial.print(\" | Brake Value: \");\n  Serial.println(brake);\n\n  // Normalize values\n  float roll = (rollRaw - 2048) / 2048.0;\n  float pitch = (pitchRaw - 2048) / 2048.0;\n  float throttle = throttleRaw / 4095.0;\n\n  roll = constrain(roll, -1.0, 1.0);\n  pitch = constrain(pitch, -1.0, 1.0);\n  throttle = constrain(throttle, 0.0, 1.0);\n\n  // Create JSON payload\n  char payload[160];\n\n  snprintf(\n    payload,\n    sizeof(payload),\n    \"{\\\"roll\\\":%.3f,\\\"pitch\\\":%.3f,\\\"throttle\\\":%.3f,\\\"brake\\\":%d}\",\n    roll,\n    pitch,\n    throttle,\n    brake\n  );\n\n  // Publish control data to MQTT\n  bool published = mqttClient.publish(MQTT_TOPIC, payload);\n\n  if (published) {\n    Serial.print(\"MQTT Published: \");\n    Serial.println(payload);\n  } else {\n    Serial.println(\"MQTT Publish Failed!\");\n  }\n\n  delay(200);\n}\n"
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "potentiometer_1797579618898_ls4q50va1",
+      "metadataId": "potentiometer",
+      "x": 67.28289852346758,
+      "y": 43.69457829165686,
+      "properties": {
+        "min": 0,
+        "max": 1023,
+        "value": "513",
+        "step": 1,
+        "startDegree": -135,
+        "endDegree": 135
+      }
+    },
+    {
+      "id": "potentiometer_1797579626258_j0m4vdqq2",
+      "metadataId": "potentiometer",
+      "x": 157.03312158810274,
+      "y": 47.36162280911675,
+      "properties": {
+        "min": 0,
+        "max": 1023,
+        "value": "0",
+        "step": 1,
+        "startDegree": -135,
+        "endDegree": 135
+      }
+    },
+    {
+      "id": "pushbutton_1797579658130_ysw3zfhwf",
+      "metadataId": "pushbutton",
+      "x": -291.55006539985527,
+      "y": 98.3518444951404,
+      "properties": {
+        "color": "red",
+        "pressed": false,
+        "label": "",
+        "xray": false
+      }
+    },
+    {
+      "id": "breadboard_1797579673673_oxkoc4cc1",
+      "metadataId": "breadboard",
+      "x": 87.55586889924828,
+      "y": 228.75831918339873,
+      "properties": {}
+    },
+    {
+      "id": "potentiometer_1797580030882_d923ait3a",
+      "metadataId": "potentiometer",
+      "x": -21.63439172614371,
+      "y": 18.235776826552417,
+      "properties": {
+        "min": 0,
+        "max": 1023,
+        "value": "513",
+        "step": 1,
+        "startDegree": -135,
+        "endDegree": 135,
+        "rotation": 0
+      }
+    }
+  ],
+  "wires": [
+    {
+      "waypoints": [
+        {
+          "x": 13.365608273856289,
+          "y": 141.54461398092644
+        },
+        {
+          "x": 156.1292022325816,
+          "y": 141.54461398092644
+        }
+      ],
+      "id": "wire-1797582021194",
+      "start": {
+        "componentId": "potentiometer_1797580030882_d923ait3a",
+        "pinName": "GND",
+        "x": 13.365608273856289,
+        "y": 92.73577682655241
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bn.4",
+        "x": 156.1292022325816,
+        "y": 417.1583191833987
+      },
+      "color": "#000000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 33.36560827385629,
+          "y": 482.8341014764925
+        },
+        {
+          "x": 165.7292022325816,
+          "y": 482.8341014764925
+        }
+      ],
+      "id": "wire-1797582066298",
+      "start": {
+        "componentId": "potentiometer_1797580030882_d923ait3a",
+        "pinName": "VCC",
+        "x": 33.36560827385629,
+        "y": 92.73577682655241
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bp.5",
+        "x": 165.7292022325816,
+        "y": 426.7583191833987
+      },
+      "color": "#cc0000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 96.25608033410695,
+          "y": 187.9179458747606
+        },
+        {
+          "x": 242.5292022325816,
+          "y": 187.9179458747606
+        }
+      ],
+      "id": "wire-1797582452146",
+      "start": {
+        "componentId": "potentiometer_1797579618898_ls4q50va1",
+        "pinName": "GND",
+        "x": 102.28289852346758,
+        "y": 118.19457829165685
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bn.11",
+        "x": 242.5292022325816,
+        "y": 417.1583191833987
+      },
+      "color": "#000000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 127.32920223258161,
+          "y": 118.19457829165685
+        },
+        {
+          "x": 127.32920223258161,
+          "y": 197.30005762327224
+        },
+        {
+          "x": 46.44356507442359,
+          "y": 197.30005762327224
+        },
+        {
+          "x": 46.44356507442359,
+          "y": 454.89071499543957
+        },
+        {
+          "x": 280.9292022325816,
+          "y": 454.89071499543957
+        }
+      ],
+      "id": "wire-1797582471322",
+      "start": {
+        "componentId": "potentiometer_1797579618898_ls4q50va1",
+        "pinName": "VCC",
+        "x": 122.28289852346758,
+        "y": 118.19457829165685
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bp.15",
+        "x": 280.9292022325816,
+        "y": 426.7583191833987
+      },
+      "color": "#cc0000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 192.03312158810274,
+          "y": 151.71564396881098
+        },
+        {
+          "x": 367.32920223258157,
+          "y": 151.71564396881098
+        }
+      ],
+      "id": "wire-1797582597154",
+      "start": {
+        "componentId": "potentiometer_1797579626258_j0m4vdqq2",
+        "pinName": "GND",
+        "x": 192.03312158810274,
+        "y": 121.86162280911675
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bn.22",
+        "x": 367.32920223258157,
+        "y": 417.1583191833987
+      },
+      "color": "#000000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 212.03312158810274,
+          "y": 165.46991245774416
+        },
+        {
+          "x": 261.40008049495276,
+          "y": 165.46991245774416
+        },
+        {
+          "x": 261.40008049495276,
+          "y": 469.99524822844114
+        },
+        {
+          "x": 396.12920223258163,
+          "y": 469.99524822844114
+        }
+      ],
+      "id": "wire-1797582601298",
+      "start": {
+        "componentId": "potentiometer_1797579626258_j0m4vdqq2",
+        "pinName": "VCC",
+        "x": 212.03312158810274,
+        "y": 121.86162280911675
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bp.25",
+        "x": 396.12920223258163,
+        "y": 426.7583191833987
+      },
+      "color": "#cc0000",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 23.497341633258067,
+          "y": 265.7156439688109
+        },
+        {
+          "x": 23.497341633258067,
+          "y": 141.54461398092644
+        },
+        {
+          "x": 99.03565887360644,
+          "y": 141.54461398092644
+        }
+      ],
+      "id": "wire-1797833805193",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "32",
+        "x": -34.119801942168465,
+        "y": 265.7156439688109
+      },
+      "end": {
+        "componentId": "potentiometer_1797580030882_d923ait3a",
+        "pinName": "SIG",
+        "x": 23.36560827385629,
+        "y": 92.73577682655241
+      },
+      "color": "#22c55e",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": 63.55586889924828,
+          "y": 253.71564396881095
+        },
+        {
+          "x": 63.55586889924828,
+          "y": 205.30005762327224
+        },
+        {
+          "x": 106.25608033410695,
+          "y": 205.30005762327224
+        }
+      ],
+      "id": "wire-1797833837920",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "33",
+        "x": -34.119801942168465,
+        "y": 253.71564396881095
+      },
+      "end": {
+        "componentId": "potentiometer_1797579618898_ls4q50va1",
+        "pinName": "SIG",
+        "x": 112.28289852346758,
+        "y": 118.19457829165685
+      },
+      "color": "#22c55e",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [
+        {
+          "x": -4.440098500096283,
+          "y": 81.70961717694603
+        },
+        {
+          "x": -4.440098500096283,
+          "y": 168.13519840077777
+        },
+        {
+          "x": 346.67675813275787,
+          "y": 168.13519840077777
+        }
+      ],
+      "id": "wire-1797833864409",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "34",
+        "x": -34.11980194216845,
+        "y": 291.7156439688109
+      },
+      "end": {
+        "componentId": "potentiometer_1797579626258_j0m4vdqq2",
+        "pinName": "SIG",
+        "x": 202.03312158810274,
+        "y": 121.86162280911675
+      },
+      "color": "#22c55e",
+      "autoRouted": false
+    },
+    {
+      "waypoints": [],
+      "id": "wire-1797833996448",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "18",
+        "x": -162.11980194216846,
+        "y": 253.71564396881095
+      },
+      "end": {
+        "componentId": "esp32",
+        "pinName": "18",
+        "x": -162.11980194216846,
+        "y": 253.71564396881095
+      },
+      "color": "#22c55e",
+      "autoRouted": true
+    },
+    {
+      "waypoints": [
+        {
+          "x": 9.108927025407338,
+          "y": 164.71564396881098
+        },
+        {
+          "x": 9.108927025407338,
+          "y": 417.1583191833987
+        }
+      ],
+      "id": "wire-1797834407297",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "GND",
+        "x": -34.11980194216848,
+        "y": 164.71564396881098
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bn.1",
+        "x": 127.32920223258161,
+        "y": 417.1583191833987
+      },
+      "color": "#000000",
+      "autoRouted": false
+    },
+    {
+      "id": "wire-1797928781745",
+      "start": {
+        "componentId": "pushbutton_1797579658130_ysw3zfhwf",
+        "pinName": "2.l",
+        "x": -285.55006539985527,
+        "y": 136.3518444951404
+      },
+      "end": {
+        "componentId": "esp32",
+        "pinName": "4",
+        "x": -162.11980194216846,
+        "y": 202.71564396881095
+      },
+      "waypoints": [
+        {
+          "x": -280.6488633890423,
+          "y": 136.3518444951404
+        },
+        {
+          "x": -285.55006539985527,
+          "y": 165.46991245774416
+        },
+        {
+          "x": -285.55006539985527,
+          "y": 202.71564396881095
+        }
+      ],
+      "color": "#22c55e",
+      "autoRouted": false
+    },
+    {
+      "id": "wire-1797929672258",
+      "start": {
+        "componentId": "esp32",
+        "pinName": "3V3",
+        "x": -162.11980194216846,
+        "y": 151.71564396881098
+      },
+      "end": {
+        "componentId": "breadboard_1797579673673_oxkoc4cc1",
+        "pinName": "bp.17",
+        "x": 309.7292022325816,
+        "y": 426.7583191833987
+      },
+      "waypoints": [
+        {
+          "x": -184.18844472620722,
+          "y": 151.71564396881095
+        },
+        {
+          "x": -184.18844472620722,
+          "y": 426.7583191833987
+        }
+      ],
+      "color": "#cc0000",
+      "autoRouted": false
+    },
+    {
+      "id": "wire-1797929782359",
+      "start": {
+        "componentId": "pushbutton_1797579658130_ysw3zfhwf",
+        "pinName": "1.r",
+        "x": -218.55006539985527,
+        "y": 117.3518444951404
+      },
+      "end": {
+        "componentId": "esp32",
+        "pinName": "GND2",
+        "x": -162.11980194216846,
+        "y": 164.71564396881098
+      },
+      "waypoints": [
+        {
+          "x": -203.60049003460975,
+          "y": 117.3518444951404
+        },
+        {
+          "x": -203.60049003460975,
+          "y": 164.71564396881098
+        }
+      ],
+      "color": "#000000",
+      "autoRouted": false
+    }
+  ],
+  "activeBoardId": "esp32"
+}

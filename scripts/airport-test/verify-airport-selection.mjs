@@ -199,6 +199,33 @@ try {
     await vpPage.goto(server.url, { waitUntil: 'networkidle' });
     await vpPage.waitForSelector('[data-testid="airport-selection-screen"]');
 
+    /*
+      Scroll the whole page before counting images.
+
+      The airport thumbnails use `loading="lazy"`, so one that is below the
+      fold has correctly NOT started loading — and the `brokenImgs` check
+      below counts `naturalWidth === 0` as broken. Measuring without scrolling
+      therefore reported a perfectly healthy image as broken purely because it
+      was off-screen, and the result shifted whenever anything above the grid
+      changed height.
+
+      Scrolling first makes the assertion STRONGER, not weaker: every image
+      must genuinely load at every viewport, rather than only the ones that
+      happened to be visible.
+    */
+    await vpPage.evaluate(async () => {
+      const el = document.querySelector('.airport-screen') ?? document.scrollingElement;
+      for (let y = 0; y <= el.scrollHeight; y += 400) {
+        el.scrollTop = y;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      el.scrollTop = 0;
+    });
+    await vpPage.waitForFunction(
+      () => [...document.querySelectorAll('img')].every((i) => i.complete),
+      null, { timeout: 15000 },
+    ).catch(() => { /* fall through: the assertion below reports it properly */ });
+
     const layout = await vpPage.evaluate(() => {
       const cards = [...document.querySelectorAll('.airport-card')].map((el) => {
         const r = el.getBoundingClientRect();
