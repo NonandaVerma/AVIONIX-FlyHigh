@@ -153,3 +153,15 @@ export function flightDirectorCommand({ headingDeg, altFt, trackErrorSource }) {
 
   return { rollDeg, pitchDeg };
 }
+
+/*
+  Dev-only handle, matching `window.__axisOwners` and `window.__input`.
+
+  The autopilot verification needs to set a heading bug and read it back, and
+  going through the `,` / `.` keys instead would test the keyboard rather than
+  the autopilot — five degrees per press makes an arbitrary bug tedious to
+  reach and couples the test to a binding it is not trying to verify.
+*/
+if (typeof window !== 'undefined' && import.meta.env?.DEV) {
+  window.__avionics = avionics;
+}

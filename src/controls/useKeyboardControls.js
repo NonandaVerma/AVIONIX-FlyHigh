@@ -20,6 +20,7 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { useSimStore } from '../store/useSimStore.js';
 import { createInputManager } from './InputManager.js';
 import { gamepadLink } from './gamepadAdapter.js';
+import { startAutopilot, stopAutopilot } from './autopilot.js';
 
 export { KEY_BINDINGS_HELP } from './keyBindings.js';
 
@@ -59,6 +60,13 @@ export function useKeyboardControls() {
       has been centred once.
     */
     gamepadLink.start();
+
+    /*
+      The autopilot servo loop. Starting it does NOT engage anything — the
+      loop only does work while the autopilot is actually engaged, and the
+      pilot engages it with Z.
+    */
+    startAutopilot();
     // Dev handle so the verification scripts can read which keys the manager
     // believes are held — the difference between "the test pressed a key" and
     // "the simulator received it".
@@ -66,6 +74,7 @@ export function useKeyboardControls() {
     return () => {
       manager.stop();
       gamepadLink.stop();
+      stopAutopilot();
       if (import.meta.env.DEV) delete window.__input;
     };
   }, []);

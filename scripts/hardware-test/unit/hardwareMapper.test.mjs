@@ -612,3 +612,56 @@ test('releasing an axis never steals one owned by something else', () => {
   assert.equal(axisOwners().aileron, 'keyboard',
     'the keyboard keeps the axis it claimed — releaseAxis is owner-checked');
 });
+
+// ── abrupt loss must not strand a control surface ───────────────────────────
+/*
+  REGRESSION. `driveAxis` centres an axis when the stick is moved back to the
+  middle, so a NORMAL release was always handled. These cover the ABRUPT
+  losses — watchdog, disconnect, unplug — which can all happen at full
+  deflection and used only to drop the ownership claim.
+
+  Found by a browser test reading `aileron 0.800, owner null` after a yoke was
+  unplugged: ownership had been handed back correctly, which was all the
+  original assertion checked, while the aeroplane was still being commanded
+  into a turn by a device that no longer existed.
+*/
+
+test('the watchdog centres the surfaces it was holding, not just the claim', () => {
+  const h = harness();
+  h.mapper.apply(sample());                        // arm
+  h.mapper.apply(sample({ roll: 0.8, pitch: -0.6 }));
+  h.reset();
+
+  h.advance(WATCHDOG_MS + 100);
+  assert.equal(h.mapper.tick(), true, 'the watchdog fired');
+
+  const centred = Object.assign({}, ...h.writes);
+  assert.equal(centred.aileron, 0, 'aileron centred');
+  assert.equal(centred.elevator, 0, 'elevator centred');
+  assert.notEqual(axisOwners().aileron, HARDWARE_OWNER, 'and the claim released');
+});
+
+test('stop() centres the surfaces it was holding', () => {
+  const h = harness();
+  h.mapper.apply(sample());
+  h.mapper.apply(sample({ roll: -0.9 }));
+  h.reset();
+
+  h.mapper.stop();
+  assert.equal(h.last().aileron, 0, 'the surface did not stay hard over');
+});
+
+test('but it never centres an axis the pilot has already taken', () => {
+  const h = harness();
+  h.mapper.apply(sample());
+  h.mapper.apply(sample({ roll: 0.8 }));
+  claimAxis('aileron', 'keyboard');                // the pilot takes over
+  h.reset();
+
+  h.mapper.stop();
+
+  const touched = h.writes.some((w) => 'aileron' in w);
+  assert.equal(touched, false,
+    'writing zero here would stamp on the input the pilot is actively making');
+  assert.equal(axisOwners().aileron, 'keyboard');
+});

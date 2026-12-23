@@ -75,6 +75,22 @@ export const ACTION_KEYS = {
   altBugUp: { code: 'Equal', label: '=', name: 'Altitude bug up 100 ft' },
   toggleFlightDirector: { code: 'KeyK', label: 'K', name: 'Flight director' },
 
+  /*
+    ── Autopilot (Phase 3) ──
+    Unlike every other entry above, these MOVE THE AEROPLANE. They are grouped
+    with the avionics because that is where a pilot looks for them, but the
+    distinction matters: the flight director draws bars for the pilot to
+    follow, the autopilot takes the controls.
+
+    Z/X/U were free. Z is the master because it is reachable without looking,
+    which is what you want for the control that gives the aeroplane back.
+  */
+  toggleAutopilot: { code: 'KeyZ', label: 'Z', name: 'Autopilot master on / off' },
+  apLateralMode: { code: 'KeyX', label: 'X', name: 'Autopilot lateral: ROL → HDG → NAV' },
+  apVerticalMode: { code: 'KeyU', label: 'U', name: 'Autopilot vertical: ALT → VS → PIT' },
+  apVsDown: { code: 'PageDown', label: 'PgDn', name: 'Autopilot VS down 100 fpm' },
+  apVsUp: { code: 'PageUp', label: 'PgUp', name: 'Autopilot VS up 100 fpm' },
+
   // ── Radios and navigation (Phase E). Avionics state, not aircraft control. ──
   comTuneDown: { code: 'Digit1', label: '1', name: 'COM standby down' },
   comTuneUp: { code: 'Digit2', label: '2', name: 'COM standby up' },

@@ -14,6 +14,8 @@
     "test:flight:full": "node scripts/flight-test/run-autonomous-flight.mjs --mode=full",
     "test:airport": "node --test \"scripts/airport-test/unit/*.test.mjs\"",
     "test:hardware": "node --test \"scripts/hardware-test/unit/*.test.mjs\"",
+    "test:autopilot": "node --test \"scripts/autopilot-test/unit/*.test.mjs\"",
+    "test:autopilot:flight": "node scripts/autopilot-test/verify-autopilot-flight.mjs",
     "test:hardware:control": "node scripts/hardware-test/verify-hardware-control-path.mjs",
     "test:hardware:hybrid": "node scripts/hardware-test/verify-hybrid-input.mjs",
     "test:hardware:gamepad": "node scripts/hardware-test/verify-gamepad-control-path.mjs",

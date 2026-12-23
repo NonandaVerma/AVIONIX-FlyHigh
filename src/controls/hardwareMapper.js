@@ -290,13 +290,36 @@ export function createHardwareMapper({
     notices: [],
   };
 
+  /**
+   * Let go of every axis — and CENTRE the ones we were holding.
+   *
+   * The centring is not tidiness. `driveAxis` already commands exactly zero
+   * when a stick is moved back to the middle, so a normal release is handled.
+   * This path is the ABRUPT one: the watchdog firing, a USB device being
+   * unplugged, the link being disconnected. Those can all happen while the
+   * axis is at full deflection, and simply dropping the claim left the
+   * control surface hard over with nothing left to bring it back — no other
+   * input springs an axis it does not own, so the aeroplane kept rolling
+   * until the pilot happened to press a key.
+   *
+   * Found by a browser test that read `aileron 0.800, owner null` after a
+   * yoke was unplugged: ownership had been handed back correctly, which was
+   * all the original assertion checked, while the aeroplane was still being
+   * commanded into a turn by a device that no longer existed.
+   *
+   * Only axes we still HOLD are written. If the pilot has already taken one,
+   * writing anything would stamp on the input they are actively making.
+   */
   function releaseAll() {
+    const patch = {};
     for (const axis of ['elevator', 'aileron', 'rudder']) {
       if (holding[axis]) {
+        if (holdsAxis(axis, owner)) patch[axis] = 0;
         releaseAxis(axis, owner);
         holding[axis] = false;
       }
     }
+    if (Object.keys(patch).length) setControls(patch);
   }
 
   /**

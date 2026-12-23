@@ -774,3 +774,19 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
    showing the status line so a folded panel is still informative. */
 .panel.collapsed > *:not(.panel-head) { display: none; }
 .panel-head .head-right { display: flex; align-items: center; gap: 6px; }
+
+/* ── Autopilot annunciator ──
+   ENGAGED is green and unmissable; OFF is dim rather than red, because an
+   autopilot that is simply not in use is not a warning condition. The mode
+   chips grey out when disengaged so a stale mode selection can never be
+   mistaken for an active one. */
+.ap-status { font-size: 9px; letter-spacing: .06em; padding: 1px 5px; border-radius: 3px;
+             color: var(--dim); background: #10151a; border: 1px solid var(--line); }
+.ap-status.on { color: #7fe0a8; background: #0f2a1b; border-color: #1d5c38; }
+
+.ap-modes { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px;
+            align-items: center; margin-top: 6px; }
+.ap-mode { font-size: 10px; letter-spacing: .06em; text-align: center;
+           padding: 1px 5px; border-radius: 3px;
+           color: var(--dim); background: #10151a; border: 1px solid var(--line); }
+.ap-mode.on { color: #8fd0ff; background: #0d2131; border-color: #1d4a6b; }

@@ -65,6 +65,44 @@ async function yoke({ axes = [0, 0, 0, -1], buttons = [] } = {}, settleMs = 300)
   await page.waitForTimeout(settleMs);
 }
 
+/**
+ * Hold a key until it actually deflects a surface, or give up.
+ *
+ * `page.keyboard.down()` delivers the event to whatever has focus, and
+ * immediately after a heavy page load that is not always the document — so a
+ * fixed `waitForTimeout` after the press reads whatever happens to be there.
+ * Observed twice: `aileron 0.000, owner null`, meaning the key never arrived
+ * at all, on a run whose neighbours passed.
+ *
+ * Clicking the page first makes focus deterministic, and polling for the
+ * deflection removes the assumption that a key always takes effect within one
+ * arbitrary interval. The key is still released by the caller.
+ */
+async function holdKeyUntilDeflected(key, ready, maxMs = 2500) {
+  await page.mouse.click(800, 450);          // deterministic focus
+  await page.keyboard.down(key);
+  const deadline = Date.now() + maxMs;
+  let last = await read();
+  while (Date.now() < deadline) {
+    last = await read();
+    if (ready(last)) break;
+    await page.waitForTimeout(100);
+  }
+  return last;
+}
+
+/*
+  The predicate must check OWNERSHIP, not just deflection.
+
+  A surface left over from a previous phase already satisfies "deflected", so
+  a magnitude-only test returns before the key has had any effect at all —
+  which is how this suite once reported `aileron 0.800, owner null` as though
+  the keyboard had produced it. Waiting for the keyboard to own the axis is
+  what actually proves the key arrived.
+*/
+const keyboardHas = (axis) => (t) =>
+  t.owners[axis] === 'keyboard' && Math.abs(t[axis]) > 0.1;
+
 /** Unplug every device. */
 async function unplug(settleMs = 400) {
   await page.evaluate(() => { window.__pads = []; });
@@ -103,9 +141,7 @@ try {
     idle.pad.state === 'ABSENT' && idle.owners.aileron !== 'gamepad',
     `state ${idle.pad.state}`);
 
-  await page.keyboard.down('KeyA');
-  await page.waitForTimeout(700);
-  const kbdOnly = await read();
+  const kbdOnly = await holdKeyUntilDeflected('KeyA', keyboardHas('aileron'));
   await page.keyboard.up('KeyA');
   check('the keyboard is unaffected by the adapter being mounted',
     Math.abs(kbdOnly.aileron) > 0.1 && kbdOnly.owners.aileron === 'keyboard',
@@ -178,9 +214,7 @@ try {
   // ── 5. Coexistence with the keyboard ─────────────────────────────────────
   console.log('\n--- coexistence with the keyboard ---');
   await yoke({ axes: [0, 0, 0, -1] }, 400);        // yoke centred
-  await page.keyboard.down('KeyD');
-  await page.waitForTimeout(700);
-  const kWithPad = await read();
+  const kWithPad = await holdKeyUntilDeflected('KeyD', keyboardHas('aileron'));
   await page.keyboard.up('KeyD');
   check('A/D still rolls while a centred yoke is connected',
     Math.abs(kWithPad.aileron) > 0.1 && kWithPad.owners.aileron === 'keyboard',
@@ -216,9 +250,7 @@ try {
     gone.owners.rudder === 'velxio-mqtt',
     `rudder owner ${gone.owners.rudder} (a shared owner id would have freed this)`);
 
-  await page.keyboard.down('KeyA');
-  await page.waitForTimeout(700);
-  const afterUnplug = await read();
+  const afterUnplug = await holdKeyUntilDeflected('KeyA', keyboardHas('aileron'));
   await page.keyboard.up('KeyA');
   check('the keyboard works again immediately after unplugging',
     Math.abs(afterUnplug.aileron) > 0.1 && afterUnplug.owners.aileron === 'keyboard',

@@ -179,6 +179,27 @@ export const navigation = {
 export function activeGuidance(aircraftPos, groundTrackDeg = null) {
   if (!aircraftPos) return null;
 
+  /*
+    ── REJECT A POSITION THIS FUNCTION CANNOT USE ──
+
+    Not defensive tidying. A caller that passed `{lat, lon}` instead of
+    `{latDeg, lonDeg}` — or degrees where radians were meant — got back a
+    fully-formed guidance object in which every distance and bearing was NaN,
+    and NOTHING anywhere said so. The autopilot fed that NaN to JSBSim through
+    the roll servo and destroyed the flight model, which does not recover.
+
+    The contract is already documented as `{latDeg, lonDeg}`; this enforces
+    it. Returning null is the same answer this function already gives for "no
+    usable navigation", so every existing caller handles it — the moving map,
+    the CDI and the instructor all draw nothing rather than drawing rubbish.
+
+    Checked HERE rather than only in the autopilot because this function has
+    several consumers, and a silent NaN is a hazard to all of them.
+  */
+  if (!Number.isFinite(aircraftPos.latDeg) || !Number.isFinite(aircraftPos.lonDeg)) {
+    return null;
+  }
+
   let target = null;
   let origin = null;
   let source = null;

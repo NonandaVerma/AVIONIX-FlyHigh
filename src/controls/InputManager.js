@@ -46,6 +46,7 @@ import { avionics } from '../instruments/avionicsState.js';
 import { radios } from '../navigation/radioState.js';
 import { navigation, NAV_DB } from '../navigation/navigationState.js';
 import { distanceMeters } from '../navigation/geo.js';
+import { autopilot, LATERAL, VERTICAL } from './autopilot.js';
 
 const OWNER = 'keyboard';
 
@@ -112,6 +113,37 @@ export function createInputManager(actions = {}) {
     altBugDown: () => avionics.adjustAltitudeBug(-100, currentAltFt()),
     altBugUp: () => avionics.adjustAltitudeBug(100, currentAltFt()),
     toggleFlightDirector: () => avionics.toggleFlightDirector(),
+
+    /*
+      ── Autopilot ──
+      Mode selection CYCLES rather than binding a key per mode: five modes
+      across two channels would need five more keys, and a pilot who has to
+      remember which of five keys is "vertical speed" will not use any of
+      them. Cycling also lets a refused mode (NAV with no active leg) simply
+      be skipped over.
+
+      Note what is NOT here: nothing tells the autopilot that the keyboard is
+      about to move an axis. It does not need telling — `axisOwnership.js`
+      already carries that, so pressing W, S, A or D disengages the servos as
+      a side effect of claiming the axis.
+    */
+    toggleAutopilot: () => autopilot.toggle(),
+    apLateralMode: () => {
+      const order = [LATERAL.ROL, LATERAL.HDG, LATERAL.NAV];
+      const from = order.indexOf(autopilot.state.lateral);
+      // Try each next mode in turn; a refused one (no bug, no leg) is skipped
+      // rather than leaving the selector stuck on it.
+      for (let i = 1; i <= order.length; i++) {
+        if (autopilot.setLateral(order[(from + i) % order.length])) return;
+      }
+    },
+    apVerticalMode: () => {
+      const order = [VERTICAL.ALT, VERTICAL.VS, VERTICAL.PIT];
+      const from = order.indexOf(autopilot.state.vertical);
+      autopilot.setVertical(order[(from + 1) % order.length]);
+    },
+    apVsDown: () => autopilot.adjustVs(-1),
+    apVsUp: () => autopilot.adjustVs(1),
 
     comTuneDown: () => radios.tuneCom(-1),
     comTuneUp: () => radios.tuneCom(1),

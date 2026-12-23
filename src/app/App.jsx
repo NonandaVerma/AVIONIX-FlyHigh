@@ -35,6 +35,7 @@ import { useAircraftAudio } from '../audio/useAircraftAudio.js';
 import { startWeather, relocateWeather, stopWeather } from '../weather/weatherRuntime.js';
 import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 import { HardwarePanel } from './HardwarePanel.jsx';
+import { AutopilotPanel } from './AutopilotPanel.jsx';
 import { navigation } from '../navigation/navigationState.js';
 
 // Phase D: Selected airport record drives origin, terrain frame, endpoint-anchored
@@ -390,6 +391,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
             {/* External hardware link (Velxio ESP32 over MQTT). Sits with the
                 other control surfaces rather than the telemetry readouts, and
                 opens no socket until the pilot presses connect. */}
+            <AutopilotPanel />
             <HardwarePanel />
             <KeyboardPanel />
             <InstructorPanel
