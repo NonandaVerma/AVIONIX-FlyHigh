@@ -1,6 +1,6 @@
 # MQTT & Velxio Command Runbook (Start-to-Finish Reference)
 
-> **Created:** `2026-12-22`  
+> **Created:** `2026-12-22` · **Updated:** `2026-12-23`  
 > **Companion Doc:** [`virtual-hardware-emulation.md`](virtual-hardware-emulation.md) (architecture, wiring rationale, `.dll` internals, and integration contract)  
 > **Environment:** Windows PC (`192.168.2.214`) running **Eclipse Mosquitto `2.1.4`** + LAN Velxio server (`http://192.168.2.48/editor`) running **ESP32 DevKit V1** (`192.168.4.15`).
 
@@ -45,12 +45,13 @@ cd "C:\Program Files\Mosquitto"
 - **Why `-v`:** Prints both the topic name and payload (e.g., `flight-simulator/controls/state {"roll":...}`).
 
 ### 3. Run the ESP32 Publisher in Velxio (`http://192.168.2.48/editor`)
-1. Open `http://192.168.2.48/editor` and load your saved `.vlx` project (ESP32 DevKit V1 + `PubSubClient` `v2.8`).
+1. Open `http://192.168.2.48/editor` and load your active `.vlx` project — **`Velxio/esp32-full-cessna-controls-v2.vlx`** (`16` controls, `PubSubClient` `v2.8`, `delay(35)`).
 2. Press **Run** (Play) and watch Velxio's bottom-right **Serial Output** panel:
-   - `WiFi Connected! ESP32 IP: 192.168.4.15`
-   - `MQTT Connected Successfully!`
-   - `MQTT Published: {"roll":...,"pitch":...,"throttle":...,"brake":...}`
-3. Confirm the PowerShell `mosquitto_sub.exe` window receives live JSON messages as you turn the Roll, Pitch, Throttle knobs and press the Brake button.
+   - `WiFi connected!` · `IP: 192.168.4.15`
+   - `Connecting to MQTT... MQTT connected!`
+   - `[PUB OK] {"roll":...,"pitch":...,"throttle":...,"rudder":...,"mixture":...,"elevatorTrim":...,"brake":0,"flapsButton":0,"parkingBrake":1,"masterSwitch":1,"avionicsSwitch":1,"magnetosButton":0,"starterButton":0,"fuelSelectorButton":0,"encoderPosition":0,"encoderButton":0}`
+3. Confirm the PowerShell `mosquitto_sub.exe` window (run from `C:\Program Files\Mosquitto`) receives live JSON messages as you move the pots, switches, buttons, and KY-040 curved rotation arrows.
+4. *(Arming reminder in the simulator)*: Centre **both** Roll and Pitch pots within `±0.25` of `0` at the same time once so `Axes ARMED` activates.
 
 ### 4. Optional — Manual CLI Publisher Test (Without Velxio)
 ```powershell
@@ -348,29 +349,66 @@ void loop() {
 }
 ```
 
-### Step 15 — Expanded 8-Control Tier-2 ESP32 Sketch (Current Cockpit Board)
-*(Saved in `Velxio/esp32-roll-pitch-throttle-brake-rudder-trim-flap-v1.vlx`. Uses `ADC1` pins `32/33/34/35/36/39` + `D4`/`D18` diagonal `INPUT_PULLUP`. Includes recommended `setBufferSize(512)` and `delay(35)` notes for smooth 120 Hz flight control.)*
+### Step 15 — Expanded 8-Control Tier-2 ESP32 Sketch (Superseded by Step 16)
+*(Saved in `Velxio/esp32-roll-pitch-throttle-brake-rudder-trim-flap-v1.vlx`. Uses `ADC1` pins `32/33/34/35/36/39` + `D4`/`D18` diagonal `INPUT_PULLUP`.)*
 ```cpp
 // Additional Tier-2 pins beyond Step 14:
 const int rudderPin  = 35; // ADC1_CH7 (-1..+1)
 const int mixturePin = 36; // VP / ADC1_CH0 (0..1)
 const int trimPin    = 39; // VN / ADC1_CH3 (-1..+1)
 const int flapsPin   = 18; // Digital INPUT_PULLUP (diagonal wiring)
-
-// In setup():
-//   pinMode(flapsPin, INPUT_PULLUP);
-//   mqttClient.setBufferSize(512); // prevents silent publish() overflow >256B
-//   mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
-
-// Payload published to "flight-simulator/controls/state":
-// {"roll":...,"pitch":...,"throttle":...,"brake":...,"rudder":...,"mixture":...,"elevatorTrim":...,"flapsButton":...}
-// Use delay(35) (~28 Hz) for smooth flying instead of delay(200) (5 Hz logging).
 ```
 
-### Step 16 — Run Flight Simulator Hardware Unit Tests & Dev Server (`d:\Aircraft-simulator-3d`)
+### Step 16 — Final 16-Control Tier-3 ESP32 Sketch (`Velxio/esp32-full-cessna-controls-v2.vlx`)
+*(Active full Cessna 172S virtual hardware panel. Requires `PubSubClient` `v2.8`.)*
+```cpp
+// 6 ADC1 Pots (WiFi.h safe)
+const int rollPin     = 32; // -1..+1
+const int pitchPin    = 33; // -1..+1
+const int throttlePin = 34; //  0..1 (input-only)
+const int rudderPin   = 35; // -1..+1 (input-only)
+const int mixturePin  = 36; // VP, 0..1 (input-only)
+const int trimPin     = 39; // VN, -1..+1 (input-only)
+
+// 5 Diagonal Pushbuttons (INPUT_PULLUP, LOW -> 1)
+const int brakePin        = 4;
+const int flapsPin        = 18;
+const int magnetosPin     = 19;
+const int starterPin      = 21;
+const int fuelSelectorPin = 22;
+
+// 3 Slide Switches (INPUT_PULLUP, pin 2 -> GPIO, pin 1 -> GND, keep rotation: 0 in Velxio)
+const int parkingBrakePin   = 23;
+const int masterSwitchPin   = 27;
+const int avionicsSwitchPin = 13;
+
+// KY-040 Rotary Encoder (CLK uses attachInterrupt CHANGE) + Status LED
+const int encoderCLK = 14;
+const int encoderDT  = 25;
+const int encoderSW  = 26;
+const int ledPin     = 16; // + 220 ohm resistor -> GND
+
+// setup():
+//   mqttClient.setBufferSize(512); // REQUIRED for 16-field payload (>256B default)
+//   mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+//   attachInterrupt(digitalPinToInterrupt(encoderCLK), readEncoderISR, CHANGE);
+
+// loop():
+//   delay(35); // ~28 Hz publish cadence (Serial status throttled to 250 ms / ~4 Hz)
+//   Payload published to "flight-simulator/controls/state":
+//   {"roll":%.3f,"pitch":%.3f,"throttle":%.3f,"rudder":%.3f,"mixture":%.3f,"elevatorTrim":%.3f,
+//    "brake":%d,"flapsButton":%d,"parkingBrake":%d,"masterSwitch":%d,"avionicsSwitch":%d,
+//    "magnetosButton":%d,"starterButton":%d,"fuelSelectorButton":%d,
+//    "encoderPosition":%ld,"encoderButton":%d}
+```
+
+### Step 17 — Run Flight Simulator Hardware Tests & Dev Server (`d:\Aircraft-simulator-3d`)
 ```powershell
-# Run hardware mapper unit tests (26/26 passing):
+# Run hardware mapper unit tests (43/43 passing):
 node --test "scripts/hardware-test/unit/*.test.mjs"
+
+# Run browser + JSBSim hardware control-path check (outside sandbox / normal PowerShell):
+node scripts/hardware-test/verify-hardware-control-path.mjs
 
 # Start simulator dev server (http://localhost:5173):
 npm run dev

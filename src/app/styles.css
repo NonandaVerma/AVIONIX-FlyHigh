@@ -650,6 +650,19 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
 .hw-table td.val { text-align: right; font-variant-numeric: tabular-nums;
                    color: var(--fg); padding-right: 10px; }
 
+/* ── Tier-3 discrete chips ──
+   Dark = off / not pressed, lit = on / pressed. Switches and buttons are
+   deliberately tinted DIFFERENTLY: a lit switch is a persistent system state
+   (master on), whereas a lit button is a transient press, and reading one as
+   the other is the most likely misdiagnosis at this panel. */
+.hw-discretes { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.hw-chip { font-size: 9px; letter-spacing: .04em; padding: 2px 5px; border-radius: 3px;
+           font-variant-numeric: tabular-nums; cursor: default;
+           color: var(--dim); background: #10151a; border: 1px solid var(--line); }
+.hw-chip-switch.on { color: #7fe0a8; background: #0f2a1b; border-color: #1d5c38; }
+.hw-chip-hold.on,
+.hw-chip-press.on { color: #ffd27f; background: #332508; border-color: #7e5f1d; }
+
 .hw-settings { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .hw-field { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .hw-field span { font-size: 10px; color: var(--dim); width: 62px; flex: none; }
@@ -660,67 +673,98 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
 .hw-note { margin-top: 4px; line-height: 1.35; opacity: .75; }
 
 /* ── Hardware setup card (airport selection screen) ──────────────────────
-   Light theme to match the selection screen, not the dark HUD. Same link
-   singleton as the in-flight HARDWARE panel — this is a second door to it. */
-.hardware-setup {
-  background: #fff; border: 1px solid #dfe3e8; border-radius: 10px;
-  padding: 14px 18px; margin: 0 0 20px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
-}
-.hwc-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.hwc-title { font-size: 14px; font-weight: 600; color: #101828; display: flex; align-items: center; gap: 8px; }
-.hwc-optional {
-  font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em;
-  color: #667085; background: #f2f4f7; border: 1px solid #e4e7ec;
-  border-radius: 10px; padding: 1px 7px;
-}
-.hwc-sub { font-size: 12px; color: #667085; margin-top: 2px; }
-.hwc-right { display: flex; align-items: center; gap: 8px; }
+   Deliberately the ONE blue element on an otherwise white page. Everything
+   else here is a neutral airport card, so the hardware link reads as a
+   distinct piece of equipment rather than another airport tile.
 
-.hwc-status {
-  font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 12px;
-  border: 1px solid #e4e7ec; background: #f9fafb; color: #475467;
+   Compactness was the other requirement: the first version ran to ~160 px
+   with the settings open and pushed the airport grid below the fold at
+   1366x768. This version is a single row when idle and uses a 2-column
+   settings grid when open. */
+.hardware-setup {
+  background: linear-gradient(135deg, #2878B8 0%, #22689f 100%);
+  border: 1px solid #1d587f; border-radius: 10px;
+  padding: 10px 14px; margin: 0 0 16px;
+  box-shadow: 0 1px 3px rgba(29, 88, 127, .28);
+  color: #fff;
 }
-.hwc-status-connected { color: #027a48; background: #ecfdf3; border-color: #abefc6; }
-.hwc-status-connecting { color: #175cd3; background: #eff8ff; border-color: #b2ddff; }
-/* "No data" is a warning, not a success: connected but receiving nothing. */
-.hwc-status-stale { color: #b54708; background: #fffaeb; border-color: #fedf89; }
-.hwc-status-error { color: #b42318; background: #fef3f2; border-color: #fecdca; }
+.hwc-main { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.hwc-title { font-size: 13px; font-weight: 600; color: #fff; display: flex; align-items: center; gap: 7px; }
+.hwc-optional {
+  font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: #e3f1fb; background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .28); border-radius: 9px; padding: 1px 6px;
+}
+.hwc-sub { font-size: 11px; color: #cfe6f7; margin-top: 1px; }
+.hwc-right { display: flex; align-items: center; gap: 7px; }
+
+/* Status pill. DISCONNECTED is RED: "no hardware" is a state the pilot should
+   notice at a glance, not a neutral default that blends into the panel. */
+.hwc-status {
+  font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 11px;
+  letter-spacing: .01em; white-space: nowrap;
+}
+.hwc-status-disconnected { color: #fff; background: #dc2626; border: 1px solid #b91c1c; }
+.hwc-status-connected    { color: #052e16; background: #4ade80; border: 1px solid #22c55e; }
+.hwc-status-connecting   { color: #1d587f; background: #d6ebf9; border: 1px solid #a9d3ef; }
+.hwc-status-stale        { color: #451a03; background: #fbbf24; border: 1px solid #f59e0b; }
+.hwc-status-error        { color: #fff; background: #dc2626; border: 1px solid #b91c1c; }
 
 .hwc-btn {
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
-  padding: 6px 14px; border-radius: 7px;
-  border: 1px solid #d0d5dd; background: #fff; color: #344054;
+  padding: 5px 13px; border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, .55); background: #fff; color: #1d587f;
 }
-.hwc-btn:hover:not(:disabled) { background: #f9fafb; }
-.hwc-btn:disabled { opacity: .55; cursor: default; }
-.hwc-btn-quiet { border-color: transparent; color: #667085; }
+.hwc-btn:hover:not(:disabled) { background: #eaf4fc; }
+.hwc-btn:disabled { opacity: .5; cursor: default; }
+.hwc-btn-quiet { background: transparent; color: #e3f1fb; border-color: rgba(255, 255, 255, .4); }
+.hwc-btn-quiet:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
 
 .hwc-error {
-  margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font-size: 12px;
-  color: #b42318; background: #fef3f2; border: 1px solid #fecdca;
+  margin: 8px 0 0; padding: 6px 9px; border-radius: 6px; font-size: 11px;
+  color: #fff; background: #b91c1c; border: 1px solid #7f1d1d;
 }
 .hwc-live {
-  margin: 10px 0 0; padding: 8px 10px; border-radius: 7px; font-size: 12px;
-  color: #027a48; background: #ecfdf3; border: 1px solid #abefc6;
+  margin: 8px 0 0; padding: 6px 9px; border-radius: 6px; font-size: 11px;
+  color: #052e16; background: #bbf7d0; border: 1px solid #4ade80;
   font-variant-numeric: tabular-nums;
 }
-.hwc-live b { font-weight: 600; }
+.hwc-live b { font-weight: 700; }
 
-.hwc-settings { margin-top: 12px; border-top: 1px solid #eaecf0; padding-top: 12px; }
-.hwc-field { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.hwc-field span { font-size: 12px; color: #475467; width: 92px; flex: none; }
-.hwc-field input {
-  flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 6px 9px;
-  border: 1px solid #d0d5dd; border-radius: 6px; background: #fff; color: #101828;
+/* Tier-3 chips on the selection screen. Same meaning as the HUD panel's, but
+   tuned for the blue card rather than the dark rail: unlit chips are a
+   translucent white so they read as present-but-off against #2878B8, not as
+   missing. Switches lit green, momentary presses lit amber — the same
+   distinction, and the same colours, as in flight. */
+.hwc-discretes { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 0; }
+.hwc-chip { font-size: 10px; letter-spacing: .04em; padding: 2px 6px; border-radius: 3px;
+            cursor: default; color: #cfe6f7; background: rgba(255, 255, 255, .12);
+            border: 1px solid rgba(255, 255, 255, .25); }
+.hwc-chip-switch.on { color: #0b2a18; background: #7fe0a8; border-color: #5cc78a; }
+.hwc-chip-hold.on,
+.hwc-chip-press.on { color: #33240a; background: #ffd27f; border-color: #e0b45f; }
+
+/* Two columns so four fields take two rows, not four. */
+.hwc-settings {
+  margin-top: 9px; border-top: 1px solid rgba(255, 255, 255, .22); padding-top: 9px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px;
 }
-.hwc-field input:disabled { background: #f9fafb; color: #667085; }
-.hwc-note { margin: 8px 0 0; font-size: 11px; line-height: 1.45; color: #667085; }
-.hwc-hint { margin-top: 10px; }
+.hwc-field { display: flex; align-items: center; gap: 8px; }
+.hwc-field span { font-size: 11px; color: #e3f1fb; width: 62px; flex: none; }
+/* White input, black text — maximum contrast against the blue. */
+.hwc-field input {
+  flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 4px 8px;
+  border: 1px solid #a9d3ef; border-radius: 5px; background: #fff; color: #000;
+}
+.hwc-field input:focus { outline: 2px solid #d6ebf9; outline-offset: -1px; }
+.hwc-field input:disabled { background: #e5e7eb; color: #4b5563; }
+.hwc-note { margin: 6px 0 0; font-size: 10px; line-height: 1.4; color: #cfe6f7; grid-column: 1 / -1; }
+.hwc-hint { margin-top: 7px; }
 
-@media (max-width: 720px) {
-  .hwc-main { align-items: flex-start; flex-direction: column; }
+@media (max-width: 760px) {
+  .hwc-main { align-items: flex-start; flex-direction: column; gap: 8px; }
   .hwc-right { width: 100%; }
+  .hwc-settings { grid-template-columns: 1fr; }
 }
 
 /* ── Collapsible panels ──────────────────────────────────────────────────

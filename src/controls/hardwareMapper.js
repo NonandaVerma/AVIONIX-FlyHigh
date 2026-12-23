@@ -23,17 +23,36 @@
  */
 import { claimAxis, releaseAxis, holdsAxis } from './axisOwnership.js';
 
-/** Identifies this input device to `axisOwnership.js`. */
+/** Identifies the MQTT hardware link to `axisOwnership.js`. */
 export const HARDWARE_OWNER = 'velxio-mqtt';
+
+/** Identifies a USB game controller — a yoke, joystick or rudder pedals. */
+export const GAMEPAD_OWNER = 'gamepad';
 
 /**
  * Below this, an axis counts as centred: released, and commanded to exactly 0.
  *
- * A physical potentiometer never returns precisely to its midpoint, so without
- * a deadzone the axis would remain claimed forever and the keyboard could
- * never take it back.
+ * A potentiometer never returns precisely to its midpoint, so without a
+ * deadzone the axis would remain claimed forever and the keyboard could never
+ * take it back.
+ *
+ * This is the DEFAULT, tuned for the loose Velxio pots. It is a per-device
+ * setting because the right value is a property of the hardware, not of the
+ * simulator: a sprung yoke self-centres far more precisely than a pot you let
+ * go of, and forcing 0.04 on one would throw away real control authority near
+ * neutral — exactly where small corrections matter most.
  */
 export const AXIS_DEADZONE = 0.04;
+
+/**
+ * Default deadzone for a sprung USB controller.
+ *
+ * Deliberately NOT a guess dressed up as a constant: it is the narrowest value
+ * that is safe without having measured a specific device. Anything tighter
+ * belongs in per-device calibration, which is not built yet precisely because
+ * there is no physical device to calibrate against.
+ */
+export const GAMEPAD_AXIS_DEADZONE = 0.08;
 
 /**
  * Minimum throttle movement before we write.
@@ -61,6 +80,17 @@ export const ARMING_CENTRE_TOLERANCE = 0.25;
  * keyboard and the HUD sliders on every message.
  */
 export const LEVER_CHANGE_THRESHOLD = 0.015;
+
+/**
+ * Degrees of heading bug per encoder detent.
+ *
+ * 5 deg matches the `,` and `.` keys in `InputManager.js` exactly. Keeping
+ * them identical matters more than the specific number: a pilot who learns
+ * "one click is five degrees" on the keyboard must find the same on the knob,
+ * and a heading bug that moves at two different rates depending on which
+ * input was used is worse than one that moves slowly.
+ */
+export const HEADING_BUG_DEG_PER_DETENT = 5;
 
 /** No sample for this long -> assume the link is dead and let go of everything. */
 export const WATCHDOG_MS = 1500;
@@ -117,6 +147,34 @@ export function parseControlSample(raw) {
     elevatorTrim: opt(obj.elevatorTrim, -1, 1),
     /** Momentary. Cycles the flap detents on each press, like the G key. */
     flapsButton: obj.flapsButton === undefined ? undefined : (obj.flapsButton ? 1 : 0),
+
+    /*
+      ── TIER 3: LEVELS vs EDGES, and why the distinction is not cosmetic ──
+
+      A SLIDE SWITCH publishes a LEVEL: its position IS the state. Master,
+      avionics and parking brake are mirrored straight across, so flicking the
+      switch down turns the thing off and leaves it off.
+
+      A PUSHBUTTON publishes a momentary EDGE: magnetos and the fuel selector
+      advance one position per press, exactly like the O and N keys.
+
+      The STARTER is the exception that proves the rule. It is a LEVEL even
+      though it is a pushbutton, because cranking is something you HOLD — `I`
+      held in the keyboard bindings. Treating it as an edge would latch the
+      starter on after one press and burn it out.
+    */
+    parkingBrake: obj.parkingBrake === undefined ? undefined : (obj.parkingBrake ? 1 : 0),
+    masterSwitch: obj.masterSwitch === undefined ? undefined : (obj.masterSwitch ? 1 : 0),
+    avionicsSwitch: obj.avionicsSwitch === undefined ? undefined : (obj.avionicsSwitch ? 1 : 0),
+    magnetosButton: obj.magnetosButton === undefined ? undefined : (obj.magnetosButton ? 1 : 0),
+    starterButton: obj.starterButton === undefined ? undefined : (obj.starterButton ? 1 : 0),
+    fuelSelectorButton: obj.fuelSelectorButton === undefined
+      ? undefined : (obj.fuelSelectorButton ? 1 : 0),
+
+    /** Relative counter from the rotary encoder. Not mapped to a control yet. */
+    encoderPosition: typeof obj.encoderPosition === 'number' && Number.isFinite(obj.encoderPosition)
+      ? obj.encoderPosition : undefined,
+    encoderButton: obj.encoderButton === undefined ? undefined : (obj.encoderButton ? 1 : 0),
   };
 }
 
@@ -129,8 +187,34 @@ export function parseControlSample(raw) {
  */
 export function createHardwareMapper({
   setControls,
+  /**
+   * Which device this mapper speaks for, as seen by `axisOwnership.js`.
+   *
+   * Every input source needs a DISTINCT id. Ownership is last-claim-wins and
+   * release is owner-checked, so two sources sharing one id could release each
+   * other's axes — a yoke being unplugged would hand back an axis the MQTT
+   * panel was actively holding, and the surface would freeze at whatever
+   * deflection it had.
+   */
+  owner = HARDWARE_OWNER,
+  /** Per-device centre tolerance. See `AXIS_DEADZONE`. */
+  axisDeadzone = AXIS_DEADZONE,
+  /**
+   * What to call this device when telling the pilot to centre it.
+   *
+   * "Centre roll in Velxio" is actively misleading to someone holding a USB
+   * yoke — it names a piece of software they are not running and sends them
+   * looking in the wrong place for a control that is in their hands.
+   */
+  deviceLabel = 'Velxio panel',
   /** Injected so the mapper stays free of a direct aircraftControls import. */
   cycleFlaps = null,
+  cycleMagnetos = null,
+  cycleFuelSelector = null,
+  /** `(deltaDeg) => void` — normally avionics.adjustHeadingBug. */
+  adjustHeadingBug = null,
+  /** `() => void` — normally avionics.syncHeadingBug(currentHeading). */
+  syncHeadingBug = null,
   now = () => Date.now(),
 } = {}) {
   /**
@@ -171,6 +255,26 @@ export function createHardwareMapper({
    */
   let lastFlapsButton = null;
   let flapsArmed = false;
+  /** Edge state for the two cycling buttons, and last level for the switches. */
+  let lastMagnetosButton = null;
+  let lastFuelButton = null;
+  const lastLevel = {
+    parkingBrake: null, masterSwitch: null, avionicsSwitch: null, starterButton: null,
+  };
+
+  /**
+   * Encoder baseline.
+   *
+   * `encoderPosition` is an absolute counter the ESP32 has been accumulating
+   * since IT booted, so on connect it can be any value at all — 3, or -47.
+   * Treating the first reading as a delta would swing the heading bug wildly
+   * the moment the link opens. So the first sample only RECORDS the position;
+   * every bug movement afterwards comes from the difference. Same principle
+   * as the levers: the hardware commands on movement, never on connection.
+   */
+  let lastEncoderPos = null;
+  let lastEncoderButton = null;
+  let encoderButtonArmed = false;
   let lastSampleAtMs = 0;
   let holding = { elevator: false, aileron: false, rudder: false };
 
@@ -189,7 +293,7 @@ export function createHardwareMapper({
   function releaseAll() {
     for (const axis of ['elevator', 'aileron', 'rudder']) {
       if (holding[axis]) {
-        releaseAxis(axis, HARDWARE_OWNER);
+        releaseAxis(axis, owner);
         holding[axis] = false;
       }
     }
@@ -200,9 +304,9 @@ export function createHardwareMapper({
    * Returns the value actually commanded, or null if nothing was written.
    */
   function driveAxis(axis, value) {
-    const outside = Math.abs(value) > AXIS_DEADZONE;
+    const outside = Math.abs(value) > axisDeadzone;
     if (outside) {
-      claimAxis(axis, HARDWARE_OWNER);
+      claimAxis(axis, owner);
       holding[axis] = true;
       return value;
     }
@@ -210,7 +314,7 @@ export function createHardwareMapper({
     // have the axis back. Without the release, W/S/A/D would stay dead for as
     // long as the hardware remained connected.
     if (holding[axis]) {
-      releaseAxis(axis, HARDWARE_OWNER);
+      releaseAxis(axis, owner);
       holding[axis] = false;
       return 0;
     }
@@ -256,8 +360,21 @@ export function createHardwareMapper({
         if (rudder !== null) patch.rudder = rudder;
       }
     } else {
+      /*
+        Name the offending axis and its value.
+
+        "Centre roll and pitch" is not actionable when one of them already IS
+        centred: observed on a real panel where roll sat at 0.13 (fine) while
+        pitch read 0.82, and again later with pitch at -0.23 (fine) while roll
+        read 1.00. Both must be centred SIMULTANEOUSLY to arm, so the pilot
+        needs to know which one is still out.
+      */
+      const off = [];
+      if (Math.abs(sample.roll) > ARMING_CENTRE_TOLERANCE) off.push(`roll ${sample.roll.toFixed(2)}`);
+      if (Math.abs(sample.pitch) > ARMING_CENTRE_TOLERANCE) off.push(`pitch ${sample.pitch.toFixed(2)}`);
       state.notices.push(
-        'Sticks not centred — centre roll and pitch in Velxio to arm the axes.',
+        `Axes SAFE — centre ${off.join(' and ')} on your ${deviceLabel} `
+        + `(both must be within ${ARMING_CENTRE_TOLERANCE} of zero at the same time).`,
       );
     }
 
@@ -323,6 +440,65 @@ export function createHardwareMapper({
     }
     state.flapsArmed = flapsArmed;
 
+    /*
+      Slide switches: mirror the level.
+
+      No arming and no baseline, unlike the levers. A switch position is not
+      ambiguous the way an untouched potentiometer is — if it reads ON, the
+      pilot physically put it there, so honouring it on connect is correct and
+      is in fact the point of having a switch panel.
+    */
+    const level = (field, control, value = null) => {
+      if (sample[field] === undefined) return;
+      if (sample[field] === lastLevel[field]) return;
+      lastLevel[field] = sample[field];
+      patch[control] = value === null ? sample[field] : value(sample[field]);
+    };
+    level('parkingBrake', 'parkingBrake');
+    level('masterSwitch', 'master');
+    level('avionicsSwitch', 'avionics');
+    // The starter is a LEVEL: cranks while held, stops on release.
+    level('starterButton', 'starter');
+
+    // Cycling buttons: rising edge only, same shape as the flaps button.
+    const edge = (field, prev, action) => {
+      if (sample[field] === undefined) return prev;
+      if (sample[field] === 1 && prev === 0 && action) action();
+      return sample[field];
+    };
+    lastMagnetosButton = edge('magnetosButton', lastMagnetosButton, cycleMagnetos);
+    lastFuelButton = edge('fuelSelectorButton', lastFuelButton, cycleFuelSelector);
+
+    // ── Rotary encoder -> PFD heading bug ──
+    if (sample.encoderPosition !== undefined) {
+      if (lastEncoderPos === null) {
+        lastEncoderPos = sample.encoderPosition;     // baseline only
+      } else if (sample.encoderPosition !== lastEncoderPos) {
+        const detents = sample.encoderPosition - lastEncoderPos;
+        lastEncoderPos = sample.encoderPosition;
+        if (adjustHeadingBug) adjustHeadingBug(detents * HEADING_BUG_DEG_PER_DETENT);
+      }
+    }
+
+    /*
+      The encoder's push-switch snaps the bug to the current heading.
+
+      Armed on a first observed release, like every other button here — in
+      Velxio the KY-040 `SW` line is not always wired, and a switch reading
+      permanently pressed must not re-sync the bug on every message.
+    */
+    if (sample.encoderButton !== undefined) {
+      if (!encoderButtonArmed && sample.encoderButton === 0) {
+        encoderButtonArmed = true;
+        lastEncoderButton = 0;
+      } else if (encoderButtonArmed) {
+        if (sample.encoderButton === 1 && lastEncoderButton === 0 && syncHeadingBug) {
+          syncHeadingBug();
+        }
+        lastEncoderButton = sample.encoderButton;
+      }
+    }
+
     if (brakeArmed && sample.brake !== lastBrake) {
       patch.brake = sample.brake;
       lastBrake = sample.brake;
@@ -347,21 +523,33 @@ export function createHardwareMapper({
     if (state.stale) return false;        // already handled
     state.stale = true;
     releaseAll();
-    // Brakes are momentary: a dropped link must not leave them latched on.
+    releaseMomentary();
+    return true;
+  }
+
+  /**
+   * Anything that is HELD rather than set must be let go when the link dies.
+   *
+   * The brake was handled from the start. The STARTER was not, and that was
+   * the more dangerous omission: the starter is a level that cranks while the
+   * button is held, so a dropped Wi-Fi link mid-start would leave the motor
+   * engaged indefinitely with nothing left to send the release.
+   */
+  function releaseMomentary() {
     if (lastBrake === 1) {
       setControls({ brake: 0 });
       lastBrake = 0;
     }
-    return true;
+    if (lastLevel.starterButton === 1) {
+      setControls({ starter: 0 });
+      lastLevel.starterButton = 0;
+    }
   }
 
   /** Disconnecting, or switching off. Let go of everything, forget nothing. */
   function stop() {
     releaseAll();
-    if (lastBrake === 1) {
-      setControls({ brake: 0 });
-      lastBrake = 0;
-    }
+    releaseMomentary();
     lastSampleAtMs = 0;
     state.stale = false;
   }
@@ -377,6 +565,12 @@ export function createHardwareMapper({
     lastTrim = null;
     lastBrake = null;
     lastFlapsButton = null;
+    lastMagnetosButton = null;
+    lastFuelButton = null;
+    lastEncoderPos = null;
+    lastEncoderButton = null;
+    encoderButtonArmed = false;
+    for (const k of Object.keys(lastLevel)) lastLevel[k] = null;
     holding = { elevator: false, aileron: false, rudder: false };
     Object.assign(state, {
       armed: false, brakeArmed: false, flapsArmed: false, stale: false,
@@ -387,6 +581,6 @@ export function createHardwareMapper({
   return {
     apply, tick, stop, reset, state,
     /** Diagnostics only. */
-    holdsAny: () => ['elevator', 'aileron', 'rudder'].some((a) => holdsAxis(a, HARDWARE_OWNER)),
+    holdsAny: () => ['elevator', 'aileron', 'rudder'].some((a) => holdsAxis(a, owner)),
   };
 }

@@ -22,7 +22,10 @@
  * pilot nothing.
  */
 import mqtt from 'mqtt';
-import { setControls, cycleFlaps } from './aircraftControls.js';
+import { setControls, cycleFlaps, cycleMagnetos, getControl } from './aircraftControls.js';
+import { FUEL_SELECTOR_LABELS, T } from '../simulation/telemetry.js';
+import { simulation } from '../simulation/runtime/SimulationClient.js';
+import { avionics } from '../instruments/avionicsState.js';
 import { createHardwareMapper, parseControlSample, WATCHDOG_MS } from './hardwareMapper.js';
 import { loadHardwareConfig } from './hardwareConfig.js';
 
@@ -35,16 +38,44 @@ export const LINK_STATUS = {
   ERROR: 'ERROR',
 };
 
+/** Live aircraft heading in degrees, exactly as `InputManager.js` reads it. */
+const currentHeadingDeg = () => ((simulation.current?.[T.HEADING] ?? 0) * 180) / Math.PI;
+
 /** How often the watchdog is evaluated. Cheap; nowhere near a render path. */
 const TICK_MS = 250;
 
 export function createMqttAdapter({
   setControlsImpl = setControls,
   cycleFlapsImpl = cycleFlaps,
+  cycleMagnetosImpl = cycleMagnetos,
+  /*
+    No `cycleFuelSelector` exists in aircraftControls — the keyboard binding
+    does this inline — so it is defined here rather than inventing a new
+    export that only this adapter would use.
+  */
+  /*
+    The heading bug is relative to the CURRENT heading when it has never been
+    set, so both of these need live telemetry — read the same way
+    `InputManager.js` does, so the knob and the `,`/`.` keys cannot disagree.
+  */
+  adjustHeadingBugImpl = (deltaDeg) => avionics.adjustHeadingBug(deltaDeg, currentHeadingDeg()),
+  syncHeadingBugImpl = () => avionics.syncHeadingBug(currentHeadingDeg()),
+  cycleFuelSelectorImpl = () => {
+    const current = Number(getControl('fuelSelector') ?? 3);
+    setControls({ fuelSelector: (current + 1) % FUEL_SELECTOR_LABELS.length });
+  },
   connectImpl = mqtt.connect,
   now = () => Date.now(),
 } = {}) {
-  const mapper = createHardwareMapper({ setControls: setControlsImpl, cycleFlaps: cycleFlapsImpl, now });
+  const mapper = createHardwareMapper({
+    setControls: setControlsImpl,
+    cycleFlaps: cycleFlapsImpl,
+    cycleMagnetos: cycleMagnetosImpl,
+    cycleFuelSelector: cycleFuelSelectorImpl,
+    adjustHeadingBug: adjustHeadingBugImpl,
+    syncHeadingBug: syncHeadingBugImpl,
+    now,
+  });
 
   let client = null;
   let timer = null;
@@ -200,7 +231,17 @@ export function createMqttAdapter({
 
   function subscribe(fn) {
     listeners.add(fn);
-    fn(snapshot());
+    /*
+      Guarded for the same reason `emit()` is, and a sharper one.
+
+      This first call runs INSIDE the caller's `useEffect`, so a subscriber
+      that throws here does not merely break itself — it propagates out of
+      `subscribe`, fails the effect, and takes down the mounting component.
+      `emit()` had this covered from the start; the registration call did not,
+      which meant the one listener guaranteed to run on every mount was the
+      only unprotected one.
+    */
+    try { fn(snapshot()); } catch { /* a broken listener must not kill the link */ }
     return () => listeners.delete(fn);
   }
 

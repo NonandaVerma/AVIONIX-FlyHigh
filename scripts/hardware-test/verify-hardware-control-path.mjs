@@ -205,6 +205,49 @@ try {
       `${highRpm.toFixed(0)} -> ${s.rpm.toFixed(0)} RPM`);
   }
 
+  // ── 4b. Rotary encoder -> PFD heading bug ────────────────────────────────
+  console.log('\n--- rotary encoder -> heading bug ---');
+  const bugOf = () => page.evaluate(async () => {
+    const { avionics } = await import('/src/instruments/avionicsState.js');
+    return avionics.headingBug;
+  });
+
+  await send({ encoderPosition: 41 }, 250);     // absolute counter, baseline only
+  const bugAfterConnect = await bugOf();
+  check('an arbitrary encoder counter on connect does not move the bug',
+    bugAfterConnect === null || bugAfterConnect === undefined,
+    `heading bug is ${bugAfterConnect}`);
+
+  await send({ encoderPosition: 44 }, 300);     // +3 detents
+  const bug3 = await bugOf();
+  await send({ encoderPosition: 42 }, 300);     // -2 detents
+  const bug1 = await bugOf();
+  check('turning the knob moves the heading bug 5 deg per detent',
+    Number.isFinite(bug3) && Number.isFinite(bug1)
+      && ((bug3 - bug1 + 360) % 360) === 10,
+    `+3 detents -> ${bug3} deg, then -2 -> ${bug1} deg`);
+
+  await send({ encoderButton: 0 }, 200);        // arm
+  await send({ encoderButton: 1 }, 400);
+  const synced = await bugOf();
+  const hdg = await page.evaluate(() => Math.round(
+    ((window.__sim.current[window.__T.HEADING] * 180) / Math.PI + 360) % 360));
+  check('clicking the knob snaps the bug to the current heading',
+    Math.abs(((synced - hdg + 540) % 360) - 180) < 2,
+    `bug ${synced} deg vs aircraft heading ${hdg} deg`);
+
+  // ── 4c. The starter must never be left cranking ──────────────────────────
+  console.log('\n--- starter watchdog ---');
+  await send({ starterButton: 0 }, 200);
+  await send({ starterButton: 1 }, 300);
+  check('the starter cranks while the button is held',
+    (await read()).cmd.starter === 1);
+  await page.evaluate(() => window.__hardwareLink.mapper.stop());
+  await page.waitForTimeout(400);
+  check('and a dropped link releases it rather than leaving it engaged',
+    (await read()).cmd.starter === 0);
+  await send({ roll: 0, pitch: 0 }, 300);       // re-arm for the next section
+
   // ── 5. Keyboard coexistence, live ────────────────────────────────────────
   console.log('\n--- keyboard coexistence ---');
   await send({ roll: 0, pitch: 0 }, 300);      // hardware idle and released

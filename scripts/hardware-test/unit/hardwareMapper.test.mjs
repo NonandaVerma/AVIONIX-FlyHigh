@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 
 import {
   createHardwareMapper, parseControlSample, HARDWARE_OWNER,
-  AXIS_DEADZONE, THROTTLE_CHANGE_THRESHOLD, WATCHDOG_MS,
+  AXIS_DEADZONE, THROTTLE_CHANGE_THRESHOLD, WATCHDOG_MS, HEADING_BUG_DEG_PER_DETENT,
 } from '../../../src/controls/hardwareMapper.js';
 import { axisOwners, claimAxis, releaseAxis, ownsAxis } from '../../../src/controls/axisOwnership.js';
 
@@ -106,6 +106,7 @@ test('uncentred sticks on connect do NOT command full deflection', () => {
   assert.equal(h.writes.length, 0, 'nothing at all was commanded');
   assert.equal(h.mapper.state.armed, false);
   assert.match(h.mapper.state.notices[0], /centre/i, 'and the pilot is told why');
+  assert.match(h.mapper.state.notices[0], /roll -1\.00/, 'naming the offending axis and its value');
 });
 
 test('the axes arm once the sticks are seen near centre, and work thereafter', () => {
@@ -144,6 +145,16 @@ test('a half-open throttle on connect does not slam the throttle open', () => {
 
   h.mapper.apply(sample({ throttle: 0.62 }));
   assert.equal(h.last().throttle, 0.62, 'once the knob MOVES it takes effect');
+});
+
+test('the arming notice names ONLY the axis that is actually off-centre', () => {
+  // Taken from a real panel log: roll was centred, pitch was not. Telling the
+  // pilot to "centre roll and pitch" when roll is already centred is useless.
+  const h = harness();
+  h.mapper.apply(sample({ roll: 0.13, pitch: 0.82 }));
+  const n = h.mapper.state.notices.join(' ');
+  assert.match(n, /pitch 0\.82/, 'pitch is named');
+  assert.ok(!/roll/.test(n), 'roll is NOT named, because it is already centred');
 });
 
 // ── Keyboard coexistence ───────────────────────────────────────────────────
@@ -307,6 +318,203 @@ test('the watchdog releases the rudder too', () => {
   assert.equal(axisOwners().rudder, null, 'all three axes are released, not just two');
 });
 
+// ── Tier 3: cockpit switches, magnetos, starter, fuel selector ─────────────
+
+/** A mapper that also records magneto / fuel-selector cycles. */
+function tier3() {
+  const writes = []; let mags = 0; let fuel = 0; let clock = 1_000_000;
+  const mapper = createHardwareMapper({
+    setControls: (p) => writes.push({ ...p }),
+    cycleMagnetos: () => { mags++; },
+    cycleFuelSelector: () => { fuel++; },
+    now: () => clock,
+  });
+  return { mapper, writes, last: () => writes[writes.length - 1] ?? null,
+    counts: () => ({ mags, fuel }), reset() { writes.length = 0; } };
+}
+
+test('slide switches mirror their LEVEL straight to the aircraft', () => {
+  const h = tier3();
+  h.mapper.apply(sample({ masterSwitch: 1, avionicsSwitch: 0, parkingBrake: 1 }));
+  const all = Object.assign({}, ...h.writes);
+  assert.equal(all.master, 1, 'battery master follows the switch');
+  assert.equal(all.parkingBrake, 1, 'parking brake follows the switch');
+
+  h.reset();
+  h.mapper.apply(sample({ masterSwitch: 0 }));
+  assert.equal(h.last().master, 0, 'and turning it off turns it off');
+});
+
+/**
+ * A switch position is NOT ambiguous the way an untouched potentiometer is.
+ * If it reads ON, the pilot physically moved it — so unlike the levers, a
+ * switch is honoured on the very first sample. That is the point of a switch.
+ */
+test('a switch already ON is honoured on connect, unlike a lever', () => {
+  const h = tier3();
+  h.mapper.apply(sample({ masterSwitch: 1 }));
+  assert.equal(Object.assign({}, ...h.writes).master, 1);
+});
+
+test('an unchanged switch is not rewritten on every message', () => {
+  const h = tier3();
+  h.mapper.apply(sample({ masterSwitch: 1 }));
+  h.reset();
+  for (let i = 0; i < 30; i++) h.mapper.apply(sample({ masterSwitch: 1 }));
+  assert.equal(h.writes.length, 0, 'so the keyboard M can still toggle it');
+});
+
+test('magnetos and fuel selector cycle once per press, not while held', () => {
+  const h = tier3();
+  h.mapper.apply(sample({ magnetosButton: 0, fuelSelectorButton: 0 }));
+  h.mapper.apply(sample({ magnetosButton: 1, fuelSelectorButton: 1 }));
+  assert.deepEqual(h.counts(), { mags: 1, fuel: 1 }, 'one press, one position');
+
+  for (let i = 0; i < 20; i++) h.mapper.apply(sample({ magnetosButton: 1, fuelSelectorButton: 1 }));
+  assert.deepEqual(h.counts(), { mags: 1, fuel: 1 }, 'holding does not keep cycling');
+
+  h.mapper.apply(sample({ magnetosButton: 0, fuelSelectorButton: 0 }));
+  h.mapper.apply(sample({ magnetosButton: 1, fuelSelectorButton: 1 }));
+  assert.deepEqual(h.counts(), { mags: 2, fuel: 2 }, 'release then press cycles again');
+});
+
+/**
+ * THE one that would burn out a starter. Cranking is something you HOLD —
+ * `I` held on the keyboard. An edge-triggered starter would latch on after a
+ * single press and never stop.
+ */
+test('the starter is a LEVEL: it cranks while held and stops on release', () => {
+  const h = tier3();
+  h.mapper.apply(sample({ starterButton: 0 }));
+  h.reset();
+
+  h.mapper.apply(sample({ starterButton: 1 }));
+  assert.equal(h.last().starter, 1, 'pressing cranks');
+
+  h.reset();
+  for (let i = 0; i < 10; i++) h.mapper.apply(sample({ starterButton: 1 }));
+  assert.equal(h.writes.length, 0, 'holding does not re-issue it 10 times');
+
+  h.mapper.apply(sample({ starterButton: 0 }));
+  assert.equal(h.last().starter, 0, 'and RELEASING stops it — not latched on');
+});
+
+test('a panel without the Tier-3 switches is completely unaffected', () => {
+  const h = tier3();
+  h.mapper.apply(sample());
+  h.reset();
+  h.mapper.apply(sample({ roll: 0.5 }));
+  const keys = Object.keys(h.last());
+  for (const k of ['master', 'avionics', 'parkingBrake', 'starter']) {
+    assert.ok(!keys.includes(k), `${k} is never written when the panel omits it`);
+  }
+  assert.deepEqual(h.counts(), { mags: 0, fuel: 0 });
+});
+
+test('the rotary encoder is parsed and surfaced, but drives nothing yet', () => {
+  const s = parseControlSample(
+    '{"roll":0,"pitch":0,"throttle":0,"encoderPosition":-7,"encoderButton":1}',
+  );
+  assert.equal(s.encoderPosition, -7, 'negative positions survive');
+  assert.equal(s.encoderButton, 1);
+
+  const h = tier3();
+  h.mapper.apply(sample({ encoderPosition: 12, encoderButton: 1 }));
+  const keys = Object.keys(Object.assign({}, ...h.writes, {}));
+  assert.ok(!keys.some((k) => /encoder/i.test(k)),
+    'it is displayed for the pilot but intentionally commands nothing until mapped');
+});
+
+// ── Rotary encoder -> heading bug ──────────────────────────────────────────
+
+/** A mapper that records heading-bug calls. */
+function encoderRig() {
+  const writes = []; const bug = []; let syncs = 0; let clock = 1_000_000;
+  const mapper = createHardwareMapper({
+    setControls: (p) => writes.push({ ...p }),
+    adjustHeadingBug: (d) => bug.push(d),
+    syncHeadingBug: () => { syncs++; },
+    now: () => clock,
+  });
+  return { mapper, writes, bug, syncs: () => syncs,
+    advance: (ms) => { clock += ms; },
+    last: () => writes[writes.length - 1] ?? null, reset() { writes.length = 0; } };
+}
+
+/**
+ * `encoderPosition` is an ABSOLUTE counter the ESP32 has been accumulating
+ * since it booted — a real log opened at 3, and it could as easily be -47.
+ * Treating the first reading as a delta would swing the bug 15 degrees (or
+ * 235) the instant the link opens.
+ */
+test('the encoder baselines on connect and never moves the bug from it', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ encoderPosition: 47 }));
+  assert.deepEqual(h.bug, [], 'a non-zero counter on connect moves nothing');
+
+  h.mapper.apply(sample({ encoderPosition: 48 }));
+  assert.deepEqual(h.bug, [HEADING_BUG_DEG_PER_DETENT], 'one detent, one step');
+});
+
+test('turning the knob moves the bug by detents, in both directions', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ encoderPosition: 0 }));       // baseline
+  h.mapper.apply(sample({ encoderPosition: 3 }));        // +3 detents
+  h.mapper.apply(sample({ encoderPosition: 1 }));        // -2 detents
+  assert.deepEqual(h.bug, [3 * HEADING_BUG_DEG_PER_DETENT, -2 * HEADING_BUG_DEG_PER_DETENT]);
+});
+
+test('the step size matches the , and . keys exactly', () => {
+  // A knob and a keyboard that move the bug at different rates is worse than
+  // one that moves slowly. InputManager.js uses +/-5.
+  assert.equal(HEADING_BUG_DEG_PER_DETENT, 5);
+});
+
+test('a stationary knob does not touch the bug', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ encoderPosition: 10 }));
+  for (let i = 0; i < 40; i++) h.mapper.apply(sample({ encoderPosition: 10 }));
+  assert.deepEqual(h.bug, [], '40 identical samples move it not at all');
+});
+
+test('the encoder button syncs the bug once per press, armed on release', () => {
+  const h = encoderRig();
+  // A KY-040 SW line that is not wired reads permanently pressed; it must not
+  // re-sync the bug on every message.
+  for (let i = 0; i < 5; i++) h.mapper.apply(sample({ encoderButton: 1 }));
+  assert.equal(h.syncs(), 0, 'never syncs until seen released');
+
+  h.mapper.apply(sample({ encoderButton: 0 }));          // arms
+  h.mapper.apply(sample({ encoderButton: 1 }));
+  assert.equal(h.syncs(), 1, 'one press, one sync');
+
+  for (let i = 0; i < 20; i++) h.mapper.apply(sample({ encoderButton: 1 }));
+  assert.equal(h.syncs(), 1, 'holding does not keep syncing');
+
+  h.mapper.apply(sample({ encoderButton: 0 }));
+  h.mapper.apply(sample({ encoderButton: 1 }));
+  assert.equal(h.syncs(), 2);
+});
+
+test('a panel with no encoder is completely unaffected', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample());
+  h.mapper.apply(sample({ roll: 0.5 }));
+  assert.deepEqual(h.bug, []);
+  assert.equal(h.syncs(), 0);
+});
+
+test('reconnecting re-baselines the encoder', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ encoderPosition: 5 }));
+  h.mapper.apply(sample({ encoderPosition: 6 }));
+  assert.equal(h.bug.length, 1);
+
+  h.mapper.reset();
+  h.mapper.apply(sample({ encoderPosition: 99 }));
+  assert.equal(h.bug.length, 1, 'a wildly different counter after reset moves nothing');
+});
+
 // ── Watchdog and disconnect ────────────────────────────────────────────────
 
 test('a dead link releases the axes instead of freezing the last command', () => {
@@ -340,6 +548,33 @@ test('a dropped link never leaves the wheel brakes latched on', () => {
   h.advance(WATCHDOG_MS + 1);
   h.mapper.tick();
   assert.equal(h.last().brake, 0, 'the brake is explicitly released');
+});
+
+/**
+ * The more dangerous sibling of the brake case. The starter is a LEVEL that
+ * cranks while held, so a Wi-Fi drop mid-start would leave the motor engaged
+ * with nothing left to send the release.
+ */
+test('a dropped link never leaves the STARTER cranking', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ starterButton: 0 }));
+  h.mapper.apply(sample({ starterButton: 1 }));
+  assert.equal(h.last().starter, 1, 'cranking');
+
+  h.reset();
+  h.advance(WATCHDOG_MS + 1);
+  assert.equal(h.mapper.tick(), true);
+  assert.equal(h.last().starter, 0, 'the watchdog explicitly releases it');
+});
+
+test('disconnecting mid-start also releases the starter', () => {
+  const h = encoderRig();
+  h.mapper.apply(sample({ starterButton: 0 }));
+  h.mapper.apply(sample({ starterButton: 1 }));
+  h.reset();
+
+  h.mapper.stop();
+  assert.equal(h.last().starter, 0);
 });
 
 test('stop() hands every axis back and clears the brake', () => {

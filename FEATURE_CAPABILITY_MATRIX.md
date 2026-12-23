@@ -1,6 +1,6 @@
 # Feature Capability Matrix
 
-**Last Reconciled:** 2026-12-16  
+**Last Reconciled:** 2026-12-23  
 **Classification Labels:**
 - **Implementation:** `IMPLEMENTED` | `PARTIALLY IMPLEMENTED` | `UI-ONLY / COSMETIC` | `NOT IMPLEMENTED` | `DEPRECATED`
 - **Verification:** `AUTOMATED VERIFIED` | `MANUALLY VERIFIED` | `HISTORICAL RUN` | `NOT VERIFIED` | `KNOWN ISSUE`
@@ -32,7 +32,8 @@
 | **3D Cockpit** | 3D ignition key (`GRABS.ignition`) | `PARTIALLY IMPLEMENTED` | `AUTOMATED VERIFIED` | `GRABS.ignition` sits over rotary magnetos knob & triggers `runStartSequence()` macro instead of cranking directly | [`KrControls.jsx`](src/cockpit/KrControls.jsx#L40), [`KrControls.jsx`](src/cockpit/KrControls.jsx#L222) |
 | **Controls** | Keyboard controls (`W/S/A/D/Q/E`, `↑/↓`, `Shift+↑/↓`, `R/F`, `B`, `I`, `G`, `P`, `M`, `V`, `N`, `O`, `1–9`, `;/'`, `,/.`, `-/=`, `K`, `[/]`) | `IMPLEMENTED` (`KNOWN ISSUE`) | `AUTOMATED VERIFIED` (`KeyO` verified 14/14 2026-12-11) + `MANUALLY VERIFIED` | **`BracketLeft`/`BracketRight` (`[`/`]`) conflict**: triggers both MFD zoom AND camera head glance simultaneously | [`keyBindings.js`](src/controls/keyBindings.js), [`InputManager.js`](src/controls/InputManager.js), [`CameraRig.jsx`](src/camera/CameraRig.jsx#L100-L101) |
 | **Controls** | Single control write path (`aircraftControls.js`) | `PARTIALLY IMPLEMENTED` | `NOT VERIFIED` | `ControlStrip.jsx:46-49` and `KrControls.jsx:213-217` (parking brake) bypass `aircraftControls.js` | [`aircraftControls.js`](src/controls/aircraftControls.js), [`ControlStrip.jsx`](src/app/ControlStrip.jsx) |
-| **Controls** | Gamepad / Physical Joystick | `NOT IMPLEMENTED` | N/A | Keyboard, HUD sliders, and 3D mouse drag only | [`InputManager.js`](src/controls/InputManager.js) |
+| **Virtual Hardware** | Velxio ESP32 (`16` controls) → Mosquitto `2.1.4` → WebSocket MQTT into `hardwareMapper.js` | `IMPLEMENTED` | `AUTOMATED VERIFIED` (`43/43` unit); live Tier-3 flight `NOT VERIFIED` | `HardwarePanel.jsx` currently renders Tier-1/2 rows only; live Mosquitto transport has no automated stub test; rotate plaintext test credentials in `Velxio/*.vlx` | [`hardwareMapper.js`](src/controls/hardwareMapper.js), [`mqttAdapter.js`](src/controls/mqttAdapter.js), [`HardwareSetupCard.jsx`](src/app/HardwareSetupCard.jsx), [`HardwarePanel.jsx`](src/app/HardwarePanel.jsx), [`virtual-hardware-emulation.md`](docs/implementation/virtual-hardware-emulation.md) |
+| **Controls** | Gamepad / Physical USB Joystick (`navigator.getGamepads()`) | `NOT IMPLEMENTED` | N/A | Zero `getGamepads()` / WebHID code in `src/` — keyboard, HUD sliders, 3D mouse drag, and virtual MQTT (`Velxio`) only | [`InputManager.js`](src/controls/InputManager.js), [`FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md`](FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md) |
 | **UI Layout** | Four-zone HUD (left rail, center viewport, right rail, bottom bar) | `IMPLEMENTED` | `AUTOMATED VERIFIED` (114/114 across 3 resolutions, 2026-12-11) | Non-cockpit views show 2D `InstrumentPanel` strip at bottom center | [`App.jsx`](src/app/App.jsx), [`styles.css`](src/app/styles.css) |
 
 ---

@@ -4,7 +4,7 @@
  * Follows the existing left-rail convention (`.panel`, `.panel-head`,
  * `.tiny-btn`) rather than introducing a new UI language.
  *
- * ── TWO THINGS THIS PANEL MUST GET RIGHT ──
+ * ── THREE THINGS THIS PANEL MUST GET RIGHT ──
  *
  *  1. CONNECTING IS A DELIBERATE ACT. Nothing opens a socket until the pilot
  *     presses connect. If Mosquitto is not running — which is most of the time,
@@ -16,11 +16,18 @@
  *     STALE separately from CONNECTED for exactly that reason, and the
  *     mapper's notices (sticks uncentred, brake stuck pressed) surface here
  *     rather than being swallowed.
+ *
+ *  3. EVERY PUBLISHED FIELD IS VISIBLE. This panel is the only way to see what
+ *     the hardware is actually sending without attaching a serial monitor, so
+ *     a pilot debugging a dead switch can tell "the panel never sent it" from
+ *     "it was sent and the simulator ignored it". Fields the panel does not
+ *     publish stay hidden rather than showing a misleading zero.
  */
 import { useEffect, useRef, useState } from 'react';
 import { hardwareLink, LINK_STATUS } from '../controls/mqttAdapter.js';
 import { loadHardwareConfig, saveHardwareConfig } from '../controls/hardwareConfig.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { KIND_HINT, visibleDiscretes } from './hardwareDiscretes.js';
 
 const STATUS_LABEL = {
   [LINK_STATUS.DISCONNECTED]: 'OFFLINE',
@@ -86,6 +93,7 @@ export function HardwarePanel() {
   );
 
   const s = link.lastSample;
+  const discretes = visibleDiscretes(s);
 
   return (
     <div className={`panel hardware-panel${open ? '' : ' collapsed'}`}>
@@ -118,40 +126,69 @@ export function HardwarePanel() {
       {link.notices?.map((n) => <div key={n} className="hw-notice">{n}</div>)}
 
       {connected && (
-        <table className="hw-table">
+        <table className="hw-table" data-testid="hardware-analog">
           <tbody>
             <tr>
-              <td className="dim">Roll</td><td className="val">{fmt(s?.roll)}</td>
-              <td className="dim">Pitch</td><td className="val">{fmt(s?.pitch)}</td>
+              <td className="dim">Roll</td>
+              <td className="val" data-testid="hw-roll">{fmt(s?.roll)}</td>
+              <td className="dim">Pitch</td>
+              <td className="val" data-testid="hw-pitch">{fmt(s?.pitch)}</td>
             </tr>
             <tr>
-              <td className="dim">Throttle</td><td className="val">{fmt(s?.throttle)}</td>
-              <td className="dim">Brake</td><td className="val">{s ? s.brake : '—'}</td>
+              <td className="dim">Throttle</td>
+              <td className="val" data-testid="hw-throttle">{fmt(s?.throttle)}</td>
+              <td className="dim">Brake</td>
+              <td className="val" data-testid="hw-brake">{s ? s.brake : '—'}</td>
             </tr>
             {/* Tier-2 rows appear only when the panel actually publishes
                 them, so the original four-control sketch shows four rows and
                 nothing misleading. */}
             {s?.rudder !== undefined && (
               <tr>
-                <td className="dim">Rudder</td><td className="val">{fmt(s.rudder)}</td>
-                <td className="dim">Trim</td><td className="val">{fmt(s.elevatorTrim)}</td>
+                <td className="dim">Rudder</td>
+                <td className="val" data-testid="hw-rudder">{fmt(s.rudder)}</td>
+                <td className="dim">Trim</td>
+                <td className="val" data-testid="hw-elevatorTrim">{fmt(s.elevatorTrim)}</td>
               </tr>
             )}
             {s?.mixture !== undefined && (
               <tr>
-                <td className="dim">Mixture</td><td className="val">{fmt(s.mixture)}</td>
-                <td className="dim">Flaps</td>
-                <td className="val">{s.flapsButton === undefined ? '—' : (s.flapsButton ? 'PRESS' : 'idle')}</td>
+                <td className="dim">Mixture</td>
+                <td className="val" data-testid="hw-mixture">{fmt(s.mixture)}</td>
+                <td className="dim">Hdg knob</td>
+                <td className="val" data-testid="hw-encoderPosition">
+                  {s.encoderPosition === undefined ? '—' : s.encoderPosition}
+                </td>
               </tr>
             )}
             <tr>
               <td className="dim">Axes</td>
-              <td className="val">{link.armed ? 'ARMED' : 'SAFE'}</td>
+              <td className="val" data-testid="hw-armed">{link.armed ? 'ARMED' : 'SAFE'}</td>
               <td className="dim">Msgs</td>
-              <td className="val">{link.messageCount}</td>
+              <td className="val" data-testid="hw-msgs">{link.messageCount}</td>
             </tr>
           </tbody>
         </table>
+      )}
+
+      {/* ── Tier-3 discretes ──
+          Switches show their position; buttons light only while pressed. This
+          is what lets a pre-flight be run against the real panel without
+          attaching a serial monitor. */}
+      {connected && discretes.length > 0 && (
+        <div className="hw-discretes" data-testid="hardware-discretes">
+          {discretes.map((d) => (
+            <span
+              key={d.key}
+              className={`hw-chip hw-chip-${d.kind}${s[d.key] ? ' on' : ''}`}
+              data-testid={`hw-chip-${d.key}`}
+              data-on={s[d.key] ? '1' : '0'}
+              title={`${d.key} — ${KIND_HINT[d.kind]}`}
+            >
+              {d.label}
+            </span>
+          ))}
+        </div>
       )}
 
       {showSettings && (

@@ -19,6 +19,7 @@ import { useEffect } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { useSimStore } from '../store/useSimStore.js';
 import { createInputManager } from './InputManager.js';
+import { gamepadLink } from './gamepadAdapter.js';
 
 export { KEY_BINDINGS_HELP } from './keyBindings.js';
 
@@ -40,12 +41,31 @@ export function useKeyboardControls() {
     });
 
     manager.start();
+
+    /*
+      USB flight controls start alongside the keyboard, NOT behind a connect
+      button like the MQTT link.
+
+      The two are opt-in for opposite reasons. Opening a WebSocket to a broker
+      that is usually not running is a real cost — a failed socket, an error
+      badge, a retry decision — so that one waits to be asked. Polling
+      `getGamepads()` costs nothing when nothing is plugged in: it returns an
+      array of nulls, `poll()` takes the ABSENT branch, and no control is ever
+      written. Making the pilot press a button to enable a device they have
+      physically plugged in would be ceremony for its own sake.
+
+      Safety does not depend on it being opt-in either: the same arming rule
+      applies, so a yoke resting against its stop commands nothing until it
+      has been centred once.
+    */
+    gamepadLink.start();
     // Dev handle so the verification scripts can read which keys the manager
     // believes are held — the difference between "the test pressed a key" and
     // "the simulator received it".
     if (import.meta.env.DEV) window.__input = manager;
     return () => {
       manager.stop();
+      gamepadLink.stop();
       if (import.meta.env.DEV) delete window.__input;
     };
   }, []);

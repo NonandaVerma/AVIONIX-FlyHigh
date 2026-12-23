@@ -1,7 +1,7 @@
 # Documentation Index
 
-**Last Reconciled:** 2026-12-15  
-This index catalogs **all 75 Markdown files** across the repository: 7 authoritative root documents, 39 project-authored docs under [`docs/`](docs/) and [`test-results/`](test-results/), and 29 upstream reference docs under [`research/`](research/).
+**Last Reconciled:** 2026-12-23  
+This index catalogs the repository's root documents, project-authored guides under [`docs/`](docs/) and [`test-results/`](test-results/), and upstream reference repositories under [`research/`](research/).
 
 ---
 
@@ -16,6 +16,9 @@ This index catalogs **all 75 Markdown files** across the repository: 7 authorita
 | [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) | Prioritized defects (`D1`–`D5`), physics/systems debt (`P1`–`P5`), env/asset debt (`E1`–`E5`), weather limitations (`W1`–`W10`), closed history | **Authoritative** | All systems |
 | [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md) | Dependency-ordered future roadmap and single recommended next phase | **Authoritative** | Planning / Phases |
 | [`DOCUMENTATION_INDEX.md`](DOCUMENTATION_INDEX.md) | Master catalog of all Markdown files in the repository | **Authoritative** | Documentation |
+| [`FLIGHT_SIMULATOR_MASTER_AUDIT.md`](FLIGHT_SIMULATOR_MASTER_AUDIT.md) | Full evidence-based audit (2026-12-23) incl. mentor Level 1/2/3 comparison matrix, current-level assessment, gaps, risks | **Authoritative** | All systems |
+| [`FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md`](FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md) | Phased roadmap split into no-purchase / hardware-required / deferred tracks, with verification criteria | **Authoritative** | Planning / Phases |
+| [`FLIGHT_SIMULATOR_MASTER_TRACKER.md`](FLIGHT_SIMULATOR_MASTER_TRACKER.md) | Maintainable ID-per-requirement checklist against the mentor's levels | **Authoritative** | Tracking |
 
 ### Weather Engine Documentation (`2026-12-14`)
 
@@ -43,6 +46,8 @@ This index catalogs **all 75 Markdown files** across the repository: 7 authorita
 | [`docs/implementation/geographical-world.md`](docs/implementation/geographical-world.md) | Milestone 4A Terrarium + NAIP real terrain implementation | **Current / Milestone 4A (reconciled)** | Replaced stale "Next: `cockpit.glb` 4B" pointer with KR/Phases 1d–H completion note |
 | [`docs/implementation/navigation-system-architecture.md`](docs/implementation/navigation-system-architecture.md) | Phase E `navDatabase.json`, geodesic math, MFD moving map & PFD CDI | **Current (reconciled 2026-12-11)** | Notes `InstructorPanel` programmatic pattern loading & Phase E back-to-back close |
 | [`docs/implementation/radio-system-implementation.md`](docs/implementation/radio-system-implementation.md) | Phase E COM1/NAV1/XPDR state, octal checks, bus gating | **Current (reconciled 2026-12-11)** | Clarifies Phase G audio now exists (COM/NAV routing still unlinked) |
+| [`docs/implementation/virtual-hardware-emulation.md`](docs/implementation/virtual-hardware-emulation.md) | Stream 3 Velxio ESP32 (`v2` 16-control circuit), Mosquitto `2.1.4` ACLs, `src/controls/` MQTT/mapper architecture & troubleshooting | **Current (updated 2026-12-23)** | Covers `esp32-full-cessna-controls-v2.vlx`, `hardwareMapper.js`, `mqttAdapter.js`, `HardwareSetupCard.jsx`, `HardwarePanel.jsx`, `43/43` unit tests |
+| [`docs/implementation/mqtt-velxio-commands-runbook.md`](docs/implementation/mqtt-velxio-commands-runbook.md) | Daily startup, first-time Mosquitto Windows setup & Velxio ESP32 sketch command runbook | **Current (updated 2026-12-23)** | Includes Step 16 `v2` 16-control pinout/sketch & `mosquitto_sub`/`mosquitto_pub` CLI reference |
 | [`docs/assets/aircraft-assets.md`](docs/assets/aircraft-assets.md) | 3D aircraft & cockpit GLB asset provenance & licensing status | **Current (reconciled 2026-12-11)** | Documents active KR GLB, marks `plane.glb`/`cockpit.glb` removed, flags `ATTRIBUTION.txt` debt |
 | [`docs/architecture/flight-dynamics.md`](docs/architecture/flight-dynamics.md) | Phase 0 JSBSim WASM worker architectural proposal | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (`c172s`, `fdm.worker.js`, string-keyed SDK calls) |
 | [`docs/architecture/simulation-data-flow.md`](docs/architecture/simulation-data-flow.md) | Phase 0 telemetry/control channel specification | **Historical (`SUPERSEDED`)** | Replaced by `ARCHITECTURE.md` (`telemetry.js` now **55 slots**, object controls, 5 edge events) |

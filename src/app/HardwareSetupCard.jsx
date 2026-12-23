@@ -24,6 +24,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { hardwareLink, LINK_STATUS } from '../controls/mqttAdapter.js';
 import { loadHardwareConfig, saveHardwareConfig } from '../controls/hardwareConfig.js';
+import { KIND_HINT, visibleDiscretes } from './hardwareDiscretes.js';
 
 const STATUS_LABEL = {
   [LINK_STATUS.DISCONNECTED]: 'Not connected',
@@ -48,6 +49,7 @@ export function HardwareSetupCard() {
 
   const connected = link.state === LINK_STATUS.CONNECTED || link.state === LINK_STATUS.STALE;
   const connecting = link.state === LINK_STATUS.CONNECTING;
+  const discretes = visibleDiscretes(link.lastSample);
 
   const onToggle = async () => {
     if (connected || connecting) { hardwareLink.disconnect(); return; }
@@ -130,9 +132,31 @@ export function HardwareSetupCard() {
           {link.lastSample?.elevatorTrim !== undefined && (
             <> · Trim <b>{link.lastSample.elevatorTrim.toFixed(2)}</b></>
           )}
+          {link.lastSample?.encoderPosition !== undefined && (
+            <> · Hdg knob <b>{link.lastSample.encoderPosition}</b></>
+          )}
           {' '}· Axes <b>{link.armed ? 'armed' : 'safe'}</b> ·
           {' '}{link.messageCount} msgs
         </p>
+      )}
+
+      {/* The same Tier-3 discretes as the in-flight HUD panel, so a pre-flight
+          can be run here — before choosing a field — rather than discovering a
+          dead switch after the aircraft has spawned. */}
+      {connected && discretes.length > 0 && (
+        <div className="hwc-discretes" data-testid="hardware-discretes">
+          {discretes.map((d) => (
+            <span
+              key={d.key}
+              className={`hwc-chip hwc-chip-${d.kind}${link.lastSample[d.key] ? ' on' : ''}`}
+              data-testid={`hwc-chip-${d.key}`}
+              data-on={link.lastSample[d.key] ? '1' : '0'}
+              title={`${d.key} — ${KIND_HINT[d.kind]}`}
+            >
+              {d.label}
+            </span>
+          ))}
+        </div>
       )}
 
       {open && (
