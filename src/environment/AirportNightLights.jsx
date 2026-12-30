@@ -22,16 +22,19 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
 import { weather } from '../weather/weatherRuntime.js';
+import { getAirport } from './airportCatalogue.js';
 import { solarPosition } from './solarPosition.js';
 import { daylight } from './daylightModel.js';
 import { lampTexture, poolTexture } from './lightSprites.js';
+import { ringCentroid } from './osmSceneryGeometry.js';
 
-/** How dark it is. Same source and same two functions as the sky. */
-function nightnessNow() {
+/** How dark it is. Falls back to selected airport + wall clock before weather lands. */
+export function nightnessNow(icao = null) {
   const snap = weather.snapshot;
-  const lat = snap?.position?.latDeg;
-  const lon = snap?.position?.lonDeg;
-  const ms = snap?.time?.validTimeMs;
+  const ap = icao ? getAirport(icao) : null;
+  const lat = snap?.position?.latDeg ?? ap?.latDeg;
+  const lon = snap?.position?.lonDeg ?? ap?.lonDeg;
+  const ms = snap?.time?.validTimeMs ?? Date.now();
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(ms)) return 0;
   return daylight(solarPosition(lat, lon, ms).elevationDeg).nightness;
 }
@@ -44,14 +47,14 @@ function nightnessNow() {
  * whites and a green; a water aerodrome is yellow. The colour IS the
  * identification, which is why it is not simply a flashing white lamp.
  */
-function Beacon({ position = [0, 14, 0] }) {
+function Beacon({ position = [0, 14, 0], icao = null }) {
   const ref = useRef();
   const spriteRef = useRef();
   const green = useMemo(() => new THREE.Color('#19ff7a'), []);
   const white = useMemo(() => new THREE.Color('#ffffff'), []);
 
   useFrame(() => {
-    const n = nightnessNow();
+    const n = nightnessNow(icao);
     const t = performance.now() / 1000;
     /*
       Two sweeps per rotation, one of each colour. The sharp power curve is
@@ -114,11 +117,11 @@ function Beacon({ position = [0, 14, 0] }) {
  * surface that is already flat and unshadowed. What a pilot sees from the air
  * is the lit ground, and that is what this draws.
  */
-function ApronFlood({ position, radius = 34 }) {
+function ApronFlood({ position, radius = 34, icao = null }) {
   const poolRef = useRef();
   const lampRef = useRef();
   useFrame(() => {
-    const n = nightnessNow();
+    const n = nightnessNow(icao);
     if (poolRef.current) {
       poolRef.current.material.opacity = n * 0.34;
       poolRef.current.visible = n > 0.02;
@@ -219,10 +222,10 @@ function LitWindows({ position, rotation = 0, count = 6, width = 1.6, height = 1
  * on the horizon. Modelling actual settlements would need population data per
  * airport and would look no better from 1,000 ft.
  */
-function CityGlow({ sources }) {
+function CityGlow({ sources, icao = null }) {
   const ref = useRef();
   useFrame(() => {
-    const n = nightnessNow();
+    const n = nightnessNow(icao);
     if (!ref.current) return;
     ref.current.visible = n > 0.03;
     ref.current.children.forEach((child, i) => {
@@ -282,6 +285,17 @@ const CITY_GLOW = {
     { x: 9000, z: -4000, width: 16000, intensity: 0.7 },
     { x: -8000, z: 4000, width: 14000, intensity: 0.6 },
   ],
+  /*
+    Innsbruck. The city fills the valley floor immediately north of the
+    runway and the mountains either side are BLACK — no roads, no villages
+    above the treeline. That contrast is the whole character of the place at
+    night: a bright ribbon along the valley with nothing at all above it, and
+    it is what makes the terrain read as terrain rather than as empty sky.
+  */
+  LOWI: [
+    { x: -1500, z: -2600, width: 9000, intensity: 0.75, colour: '#ffd9a0' },
+    { x: 6000, z: -1800, width: 7000, intensity: 0.4, colour: '#ffcf92' },
+  ],
   EGHI: [
     { x: -7000, z: -3000, width: 12000, intensity: 0.55 },
     { x: 6000, z: 6000, width: 9000, intensity: 0.35 },
@@ -296,7 +310,13 @@ const CITY_GLOW = {
 /**
  * @param {number} taxiwayX  the apron's x offset, from `AirportStructures`
  */
-export function AirportNightLights({ taxiwayX = 100, icao = null }) {
+export function AirportNightLights({
+  taxiwayX = 100,
+  icao = null,
+  osmScenery = null,
+  runwayPos = [0, 0, 0],
+  runwayRot = [0, 0, 0],
+}) {
   const apronX = taxiwayX + 40;
   /*
     No entry for an airport means NO glow, not a default one. An invented
@@ -304,21 +324,49 @@ export function AirportNightLights({ taxiwayX = 100, icao = null }) {
     black horizon — it would be a confident lie about where you are.
   */
   const glow = CITY_GLOW[icao] ?? [];
+
+  const osmLightAnchors = useMemo(() => {
+    if (!osmScenery) return null;
+    const towerBldg = osmScenery.buildings?.find((b) => b.kind === 'tower');
+    const towerPt = towerBldg ? ringCentroid(towerBldg.ring) : null;
+    const beaconPos = towerPt
+      ? [towerPt.x, (towerBldg.heightM ?? 22) + 1.0, towerPt.z]
+      : null;
+
+    const floods = [];
+    for (const a of (osmScenery.aprons ?? []).slice(0, 6)) {
+      const c = ringCentroid(a.ring);
+      if (c) floods.push([c.x, 0, c.z]);
+    }
+    return { beaconPos, floods };
+  }, [osmScenery]);
+
   return (
     <group name="airport-night-lights">
-      {glow.length > 0 && <CityGlow sources={glow} />}
-      <Beacon position={[taxiwayX + 95, 14, -180]} />
+      {/* Runway-local lighting: city glow, fallback beacon, procedural apron lights */}
+      <group position={runwayPos} rotation={runwayRot}>
+        {glow.length > 0 && <CityGlow sources={glow} icao={icao} />}
+        {(!osmLightAnchors || !osmLightAnchors.beaconPos) && (
+          <Beacon position={[taxiwayX + 95, 14, -180]} icao={icao} />
+        )}
+        {!osmLightAnchors && (
+          <>
+            <ApronFlood position={[apronX, 0, -320]} icao={icao} />
+            <ApronFlood position={[apronX, 0, -250]} icao={icao} />
+            <ApronFlood position={[apronX, 0, -180]} icao={icao} />
+            <ApronFlood position={[apronX + 50, 0, -250]} radius={28} icao={icao} />
+            <LitWindows position={[taxiwayX + 59, 3.2, -300]} rotation={-Math.PI / 2} count={5} />
+            <LitWindows position={[taxiwayX + 59, 3.2, -255]} rotation={-Math.PI / 2} count={5} />
+            <LitWindows position={[taxiwayX + 59, 3.4, -210]} rotation={-Math.PI / 2} count={7} />
+          </>
+        )}
+      </group>
 
-      {/* Floodlights along the apron, where aircraft are parked and worked on. */}
-      <ApronFlood position={[apronX, 0, -320]} />
-      <ApronFlood position={[apronX, 0, -250]} />
-      <ApronFlood position={[apronX, 0, -180]} />
-      <ApronFlood position={[apronX + 50, 0, -250]} radius={28} />
-
-      {/* Hangar and FBO faces, looking out over the apron. */}
-      <LitWindows position={[taxiwayX + 59, 3.2, -300]} rotation={-Math.PI / 2} count={5} />
-      <LitWindows position={[taxiwayX + 59, 3.2, -255]} rotation={-Math.PI / 2} count={5} />
-      <LitWindows position={[taxiwayX + 59, 3.4, -210]} rotation={-Math.PI / 2} count={7} />
+      {/* Scene-ENU lights aligned to actual OSM tower and aprons */}
+      {osmLightAnchors?.beaconPos && <Beacon position={osmLightAnchors.beaconPos} icao={icao} />}
+      {osmLightAnchors?.floods.map((pos, idx) => (
+        <ApronFlood key={idx} position={pos} radius={26} icao={icao} />
+      ))}
     </group>
   );
 }

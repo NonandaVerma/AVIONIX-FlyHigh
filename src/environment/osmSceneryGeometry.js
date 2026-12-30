@@ -1,0 +1,473 @@
+/**
+ * Pure Three.js merged BufferGeometry builder for OpenStreetMap airport scenery.
+ *
+ * Groups all airport buildings and pavements into a minimal set of merged
+ * geometries (typically 4–6 draw calls total per airport regardless of whether
+ * the field has 11 buildings at EGHI or 250 at OMDB), and aligns pavement slightly
+ * below runway `y = 0` (`y = -0.012`) so runways always take priority cleanly at
+ * intersections without z-fighting.
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+export const OSM_APRON_Y = -0.01;
+export const OSM_TAXIWAY_Y = -0.012;
+export const OSM_TAXI_CENTRELINE_Y = -0.005;
+
+function signedAreaXZ(ring) {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % ring.length];
+    sum += x0 * z1 - x1 * z0;
+  }
+  return sum * 0.5;
+}
+
+function orientCounterClockwiseXZ(ring) {
+  return signedAreaXZ(ring) < 0 ? [...ring].reverse() : ring;
+}
+
+function buildGeometryFromArrays(positions, normals) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return geo;
+}
+
+function pushTriangleUp(positions, normals, x0, z0, x1, z1, x2, z2, y) {
+  // Ensure cross((p1 - p0), (p2 - p0)).y >= 0 so normal always faces +Y
+  const crossY = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0);
+  if (crossY >= 0) {
+    positions.push(x0, y, z0, x1, y, z1, x2, y, z2);
+  } else {
+    positions.push(x0, y, z0, x2, y, z2, x1, y, z1);
+  }
+  normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+}
+
+/**
+ * Triangulate a flat XZ polygon ring cleanly onto horizontal plane `y` (+Y normal).
+ */
+export function buildFlatPolygonGeometry(ring, y = 0) {
+  if (!Array.isArray(ring) || ring.length < 3) return null;
+  const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
+  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  if (!tris.length) return null;
+
+  const positions = [];
+  const normals = [];
+  for (const [ia, ib, ic] of tris) {
+    const a = contour[ia];
+    const b = contour[ib];
+    const c = contour[ic];
+    pushTriangleUp(positions, normals, a.x, a.y, b.x, b.y, c.x, c.y, y);
+  }
+  return buildGeometryFromArrays(positions, normals);
+}
+
+/**
+ * Build a crisp, flat-shaded building prism geometry with guaranteed outward
+ * wall normals and +Y roof normals (zero smooth-edge bleeding).
+ */
+export function buildPrismGeometry(ring, yBottom, yTop) {
+  if (!Array.isArray(ring) || ring.length < 3 || !(yTop > yBottom)) return null;
+  const ordered = orientCounterClockwiseXZ(ring);
+  const contour = ordered.map(([x, z]) => new THREE.Vector2(x, z));
+  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  if (!tris.length) return null;
+
+  const positions = [];
+  const normals = [];
+
+  // Roof cap
+  for (const [ia, ib, ic] of tris) {
+    const a = ordered[ia];
+    const b = ordered[ib];
+    const c = ordered[ic];
+    pushTriangleUp(positions, normals, a[0], a[1], b[0], b[1], c[0], c[1], yTop);
+  }
+
+  // Exterior walls with outward normals
+  for (let i = 0; i < ordered.length; i++) {
+    const [x0, z0] = ordered[i];
+    const [x1, z1] = ordered[(i + 1) % ordered.length];
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) continue;
+
+    // For CCW in (x, z), interior lies to the (+z) left of edge (0,0)->(1,0),
+    // so outward normal is (+dz, 0, -dx) / len.
+    const nx = dz / len;
+    const nz = -dx / len;
+
+    // Two triangles: (p0_bot, p1_top, p1_bot) and (p0_bot, p0_top, p1_top)
+    positions.push(
+      x0, yBottom, z0,
+      x1, yTop, z1,
+      x1, yBottom, z1,
+      x0, yBottom, z0,
+      x0, yTop, z0,
+      x1, yTop, z1,
+    );
+    for (let k = 0; k < 6; k++) normals.push(nx, 0, nz);
+  }
+
+  return buildGeometryFromArrays(positions, normals);
+}
+
+/**
+ * Build a ribbon strip along an XZ polyline at elevation `y`, including corner
+ * joint quads so sharp bends never show triangular gaps.
+ */
+export function buildPolylineRibbonGeometry(points, widthM, y) {
+  if (!Array.isArray(points) || points.length < 2 || !(widthM > 0)) return null;
+  const hw = widthM * 0.5;
+  const positions = [];
+  const normals = [];
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x0, z0] = points[i];
+    const [x1, z1] = points[i + 1];
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+
+    const px = (-dz / len) * hw;
+    const pz = (dx / len) * hw;
+
+    const ax = x0 + px; const az = z0 + pz;
+    const bx = x0 - px; const bz = z0 - pz;
+    const cx = x1 - px; const cz = z1 - pz;
+    const ex = x1 + px; const ez = z1 + pz;
+
+    pushTriangleUp(positions, normals, ax, az, bx, bz, cx, cz, y);
+    pushTriangleUp(positions, normals, ax, az, cx, cz, ex, ez, y);
+  }
+
+  // Fill polyline bend vertices with small chamfered octagon caps to eliminate miter wedges
+  if (points.length >= 3 && hw >= 1.0) {
+    const segs = 8;
+    for (let i = 1; i < points.length - 1; i++) {
+      const [vx, vz] = points[i];
+      for (let s = 0; s < segs; s++) {
+        const a0 = (s / segs) * Math.PI * 2;
+        const a1 = ((s + 1) / segs) * Math.PI * 2;
+        pushTriangleUp(
+          positions,
+          normals,
+          vx,
+          vz,
+          vx + Math.cos(a0) * hw,
+          vz + Math.sin(a0) * hw,
+          vx + Math.cos(a1) * hw,
+          vz + Math.sin(a1) * hw,
+          y,
+        );
+      }
+    }
+  }
+
+  return positions.length ? buildGeometryFromArrays(positions, normals) : null;
+}
+
+function safeMerge(geos) {
+  if (!geos.length) return null;
+  if (geos.length === 1) return geos[0];
+  const merged = mergeGeometries(geos, false);
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+function pushFaceWithOutwardNormal(positions, normals, ax, ay, az, bx, by, bz, cx, cy, cz) {
+  const ux = bx - ax; const uy = by - ay; const uz = bz - az;
+  const vx = cx - ax; const vy = cy - ay; const vz = cz - az;
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  const len = Math.hypot(nx, ny, nz);
+  if (len < 1e-6) return;
+  if (ny < 0) {
+    // Flip winding so sloped roof face points upward (+Y)
+    positions.push(ax, ay, az, cx, cy, cz, bx, by, bz);
+    nx = -nx; ny = -ny; nz = -nz;
+  } else {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  }
+  nx /= len; ny /= len; nz /= len;
+  normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+}
+
+/**
+ * Build a hipped/gabled pitched roof over 4-vertex rectangular footprints, or a
+ * crisp 0.6 m roof cap on multi-corner footprints.
+ */
+export function buildRoofGeometry(ring, yBase, ridgeHeightM = 1.8) {
+  if (!Array.isArray(ring) || ring.length < 3) return null;
+  if (ring.length !== 4) {
+    return buildPrismGeometry(ring, yBase, yBase + 0.6);
+  }
+  const [p0, p1, p2, p3] = orientCounterClockwiseXZ(ring);
+  const d01 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  const d12 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+
+  let a = p0; let b = p1; let c = p2; let d = p3;
+  if (d12 > d01) {
+    a = p1; b = p2; c = p3; d = p0;
+  }
+  // Short-end midpoints (a-d and b-c), pulled inward 22% along the long axis
+  const endAx = (a[0] + d[0]) * 0.5;
+  const endAz = (a[1] + d[1]) * 0.5;
+  const endBx = (b[0] + c[0]) * 0.5;
+  const endBz = (b[1] + c[1]) * 0.5;
+  const qAx = endAx + (endBx - endAx) * 0.22;
+  const qAz = endAz + (endBz - endAz) * 0.22;
+  const qBx = endBx + (endAx - endBx) * 0.22;
+  const qBz = endBz + (endAz - endBz) * 0.22;
+  const yTop = yBase + ridgeHeightM;
+
+  const positions = [];
+  const normals = [];
+  // Long slope a-b-qB-qA
+  pushFaceWithOutwardNormal(positions, normals, a[0], yBase, a[1], b[0], yBase, b[1], qBx, yTop, qBz);
+  pushFaceWithOutwardNormal(positions, normals, a[0], yBase, a[1], qBx, yTop, qBz, qAx, yTop, qAz);
+  // Hip b-c-qB
+  pushFaceWithOutwardNormal(positions, normals, b[0], yBase, b[1], c[0], yBase, c[1], qBx, yTop, qBz);
+  // Long slope c-d-qA-qB
+  pushFaceWithOutwardNormal(positions, normals, c[0], yBase, c[1], d[0], yBase, d[1], qAx, yTop, qAz);
+  pushFaceWithOutwardNormal(positions, normals, c[0], yBase, c[1], qAx, yTop, qAz, qBx, yTop, qBz);
+  // Hip d-a-qA
+  pushFaceWithOutwardNormal(positions, normals, d[0], yBase, d[1], a[0], yBase, a[1], qAx, yTop, qAz);
+
+  return positions.length ? buildGeometryFromArrays(positions, normals) : null;
+}
+
+/**
+ * Compile regional town/city buildings into 4 merged BufferGeometries:
+ * `commercialWalls`, `townWalls`, `terracottaRoofs`, and `slateRoofs`.
+ */
+export function buildOsmRegionalBuildingGeometries(buildings) {
+  if (!Array.isArray(buildings) || buildings.length === 0) return null;
+
+  const commercialWalls = [];
+  const townWalls = [];
+  const terracottaRoofs = [];
+  const slateRoofs = [];
+
+  for (const b of buildings) {
+    if (!b?.ring || b.ring.length < 3) continue;
+    const prism = buildPrismGeometry(b.ring, b.y0, b.y1);
+    if (!prism) continue;
+
+    if (b.s === 1) {
+      commercialWalls.push(prism);
+      const cap = buildPrismGeometry(b.ring, b.y1, b.y1 + 0.5);
+      if (cap) slateRoofs.push(cap);
+    } else {
+      townWalls.push(prism);
+      const roof = buildRoofGeometry(b.ring, b.y1, 1.8);
+      if (roof) {
+        if (b.r === 1) terracottaRoofs.push(roof);
+        else slateRoofs.push(roof);
+      }
+    }
+  }
+
+  return {
+    commercialWalls: safeMerge(commercialWalls),
+    townWalls: safeMerge(townWalls),
+    terracottaRoofs: safeMerge(terracottaRoofs),
+    slateRoofs: safeMerge(slateRoofs),
+  };
+}
+
+/**
+ * Build merged 2-tier conifer foliage BufferGeometry centered at tree base y = 0.
+ */
+export function buildTreeCrownGeometry() {
+  const lower = new THREE.ConeGeometry(3.2, 6.5, 6);
+  lower.translate(0, 5.4, 0);
+  const upper = new THREE.ConeGeometry(2.3, 5.2, 6);
+  upper.translate(0, 8.6, 0);
+  const merged = mergeGeometries([lower.toNonIndexed(), upper.toNonIndexed()], false);
+  lower.dispose();
+  upper.dispose();
+  return merged;
+}
+
+const ARTERY_LAMP_RGB = [1.0, 0.94, 0.82];
+const STREET_LAMP_RGB = [1.0, 0.69, 0.32];
+const WINDOW_WARM_RGB = [1.0, 0.84, 0.52];
+const WINDOW_COOL_RGB = [0.85, 0.92, 1.0];
+
+/**
+ * Compile regional OSM streetlights, scattered lit facade windows, and tall-building
+ * red aviation obstruction beacons into three single-draw-call Points geometries.
+ */
+export function buildOsmNightLightsGeometries(data) {
+  if (!data) return null;
+
+  let streetlights = null;
+  if (data.streetlights?.length) {
+    const pos = [];
+    const col = [];
+    for (const [x, y, z, kind] of data.streetlights) {
+      pos.push(x, y, z);
+      const rgb = kind === 0 ? ARTERY_LAMP_RGB : STREET_LAMP_RGB;
+      col.push(rgb[0], rgb[1], rgb[2]);
+    }
+    streetlights = new THREE.BufferGeometry();
+    streetlights.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    streetlights.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  }
+
+  let obstructions = null;
+  if (data.obstructions?.length) {
+    const pos = [];
+    for (const [x, y, z] of data.obstructions) {
+      pos.push(x, y, z);
+    }
+    obstructions = new THREE.BufferGeometry();
+    obstructions.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  }
+
+  let windows = null;
+  if (data.buildings?.length) {
+    const pos = [];
+    const col = [];
+    for (let bi = 0; bi < data.buildings.length; bi++) {
+      const b = data.buildings[bi];
+      if (!b?.ring?.length) continue;
+      // Deterministic sparse occupancy so city faces read naturally at night
+      const span = b.y1 - b.y0;
+      const groundH = Math.max(4, span - 3.5);
+      const floors = Math.max(1, Math.min(6, Math.floor(groundH / 4.2)));
+      for (let f = 0; f < floors; f++) {
+        const seed = Math.sin(bi * 17.13 + f * 31.7) * 43758.5453;
+        const frac = seed - Math.floor(seed);
+        if (frac < 0.45) continue;
+        const edgeIdx = Math.floor(frac * b.ring.length) % b.ring.length;
+        const [x0, z0] = b.ring[edgeIdx];
+        const [x1, z1] = b.ring[(edgeIdx + 1) % b.ring.length];
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const wy = b.y0 + 3.5 + (f + 0.5) * (groundH / floors);
+        pos.push(mx, wy, mz);
+        const rgb = (b.s === 1 && frac > 0.78) ? WINDOW_COOL_RGB : WINDOW_WARM_RGB;
+        col.push(rgb[0], rgb[1], rgb[2]);
+      }
+    }
+    if (pos.length) {
+      windows = new THREE.BufferGeometry();
+      windows.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      windows.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    }
+  }
+
+  return { streetlights, obstructions, windows };
+}
+
+/**
+ * Compile all OSM airport buildings, aprons, and taxiways into merged
+ * draw-call-efficient Three.js BufferGeometries.
+ */
+export function buildOsmSceneryGeometries(scenery) {
+  if (!scenery) return null;
+
+  const byKind = {
+    terminal: [],
+    hangar: [],
+    tower: [],
+    towerCab: [],
+    other: [],
+    pavement: [],
+    centreline: [],
+  };
+
+  for (const b of scenery.buildings ?? []) {
+    const y0 = b.minHeightM ?? 0;
+    const y1 = b.heightM ?? 6.5;
+    if (b.kind === 'tower' && y1 - y0 >= 6) {
+      const cabH = 3.2;
+      const shaft = buildPrismGeometry(b.ring, y0, y1 - cabH);
+      const cab = buildPrismGeometry(b.ring, y1 - cabH, y1);
+      if (shaft) byKind.tower.push(shaft);
+      if (cab) byKind.towerCab.push(cab);
+    } else {
+      const bucket = byKind[b.kind] ?? byKind.other;
+      const prism = buildPrismGeometry(b.ring, y0, y1);
+      if (prism) bucket.push(prism);
+    }
+  }
+
+  for (const a of scenery.aprons ?? []) {
+    const poly = buildFlatPolygonGeometry(a.ring, OSM_APRON_Y);
+    if (poly) byKind.pavement.push(poly);
+  }
+
+  for (const tw of scenery.taxiways ?? []) {
+    const strip = buildPolylineRibbonGeometry(tw.points, tw.widthM ?? 15, OSM_TAXIWAY_Y);
+    if (strip) byKind.pavement.push(strip);
+    const line = buildPolylineRibbonGeometry(tw.points, 0.45, OSM_TAXI_CENTRELINE_Y);
+    if (line) byKind.centreline.push(line);
+  }
+
+  return {
+    terminal: safeMerge(byKind.terminal),
+    hangar: safeMerge(byKind.hangar),
+    tower: safeMerge(byKind.tower),
+    towerCab: safeMerge(byKind.towerCab),
+    other: safeMerge(byKind.other),
+    pavement: safeMerge(byKind.pavement),
+    centreline: safeMerge(byKind.centreline),
+  };
+}
+
+/** Compute centroid of a 2D XZ polygon ring. */
+export function ringCentroid(ring) {
+  if (!ring?.length) return null;
+  let sx = 0;
+  let sz = 0;
+  for (const [x, z] of ring) {
+    sx += x;
+    sz += z;
+  }
+  return { x: sx / ring.length, z: sz / ring.length };
+}
+
+/**
+ * Compute terrain-flattening specs matching `RunwayFlattening` for OSM apron
+ * polygons so DEM bumps cannot protrude through real-world airport aprons.
+ */
+export function computeApronFlattenSpecs(aprons, flatMslM) {
+  if (!Array.isArray(aprons) || !Number.isFinite(flatMslM)) return [];
+  const specs = [];
+  for (const a of aprons) {
+    if (!a?.ring?.length) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of a.ring) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const halfW = (maxX - minX) / 2;
+    const halfL = (maxZ - minZ) / 2;
+    if (halfW < 5 || halfL < 5) continue;
+    specs.push({
+      cx: (minX + maxX) / 2,
+      cz: (minZ + maxZ) / 2,
+      sinH: 0,
+      cosH: 1,
+      halfW,
+      halfL,
+      flatMslM,
+    });
+  }
+  return specs;
+}

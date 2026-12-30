@@ -12,14 +12,14 @@
  */
 import * as THREE from 'three';
 import { TilesRenderer, WGS84_ELLIPSOID } from '3d-tiles-renderer';
-import { TerrariumMeshPlugin, XYZTilesOverlay } from '3d-tiles-renderer/plugins';
+import { TerrariumMeshPlugin } from '3d-tiles-renderer/plugins';
 import { DEG_TO_RAD, FT_TO_M, geodeticToEnu } from '../../src/utils/units.js';
 import { originFor } from '../../src/environment/airports.js';
+import { selectImageryProvider } from '../../src/environment/imageryProvider.js';
+import { createImageryOverlay } from '../../src/environment/regionalTilesOverlay.js';
 
 const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
-const NAIP_URL = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}';
 const EOX_URL_2024 = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg';
-const EOX_URL_2016 = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg';
 
 function latLonToLocalEnu(latDeg, lonDeg, elevFt, origin) {
   const enu = geodeticToEnu(latDeg * DEG_TO_RAD, lonDeg * DEG_TO_RAD, elevFt * FT_TO_M, origin);
@@ -28,8 +28,12 @@ function latLonToLocalEnu(latDeg, lonDeg, elevFt, origin) {
 
 export async function renderAirportOverview({ airport, width = 800, height = 450 }) {
   const isUs = airport.country === 'US';
-  const imageryUrl = isUs ? NAIP_URL : (airport.icao === 'EGHI' ? EOX_URL_2024 : EOX_URL_2016);
-  const imageryLevels = isUs ? 17 : 15; // z0..z16 for NAIP, z0..z14 for EOX
+  const provider = selectImageryProvider(airport);
+  const effectiveProvider = airport.icao === 'EGHI'
+    ? { ...provider, url: EOX_URL_2024, maxZoom: 14 }
+    : provider;
+  const imageryUrl = effectiveProvider.url;
+  const overlay = createImageryOverlay(effectiveProvider);
 
   const root = document.createElement('div');
   root.style.cssText = `position:fixed;inset:0;width:${width}px;height:${height}px;background:#dceaf7;overflow:hidden;`;
@@ -78,8 +82,8 @@ export async function renderAirportOverview({ airport, width = 800, height = 450
       maxZoom: 14,
       projection: 'ellipsoid',
       useRecommendedSettings: true,
-      overlay: new XYZTilesOverlay({ url: imageryUrl, levels: imageryLevels }),
-      applyOverlayTexture: true,
+      overlay,
+      applyOverlayTexture: Boolean(overlay),
     }),
   );
   tiles.errorTarget = isUs ? 3 : 2;

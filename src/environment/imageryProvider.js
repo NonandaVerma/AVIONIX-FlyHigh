@@ -11,18 +11,25 @@
  *      - Native   : ~1 m/px (`z <= 16`)
  *      - Licence  : Public Domain (USGS / USDA NAIP), zero API key
  *
- *   2. EOX Sentinel-2 Cloudless 2016 (`eox-s2-2016`)
+ *   2. basemap.at Austria Orthophoto (`basemap-at-ortho`)
+ *      - Coverage : Austria (`WGS84BoundingBox` from WMTSCapabilities.xml)
+ *      - Native   : ~0.3 m/px (capped at `z <= 17`, ~0.8 m/px at 47.26°N, matching
+ *        CONUS NAIP without z18–z20 tile explosion; out-of-coverage/z0 tiles fall
+ *        back cleanly to `EOX_S2_2016`)
+ *      - Licence  : Creative Commons Attribution 4.0 International (CC BY 4.0)
+ *
+ *   3. EOX Sentinel-2 Cloudless 2016 (`eox-s2-2016`)
  *      - Layer ID : `s2cloudless_3857` (verified in WMTSCapabilities.xml; note that
  *        the layer ID `s2cloudless-2016_3857` returns HTTP 404 while `s2cloudless_3857`
  *        serves the 2016 CC BY 4.0 release with HTTP 200)
- *      - Coverage : Global (used for non-CONUS locations such as EGHI)
+ *      - Coverage : Global (used for non-CONUS/non-Austria locations such as EGHI, OMDB)
  *      - Native   : ~10 m/px (`levels: 16`, z0..z15 — noticeably coarser than NAIP
  *        at runway close-up; not photorealistic)
  *      - Licence  : Creative Commons Attribution 4.0 International (CC BY 4.0)
  *        "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH
  *        (Contains modified Copernicus Sentinel data 2016)"
  *
- *   3. Terrain-only fallback (`terrain-only`)
+ *   4. Terrain-only fallback (`terrain-only`)
  *      - Rendered via shaded bare AWS Terrarium elevation mesh when an external
  *        imagery service fails reachability checks or is unavailable.
  */
@@ -32,6 +39,13 @@ export const CONUS_BBOX = Object.freeze({
   maxLat: 49.5,
   minLon: -125.5,
   maxLon: -66.5,
+});
+
+export const AUSTRIA_BBOX = Object.freeze({
+  minLat: 46.35877,
+  maxLat: 49.037872,
+  minLon: 8.782379,
+  maxLon: 17.5,
 });
 
 export const IMAGERY_PROVIDERS = Object.freeze({
@@ -44,6 +58,18 @@ export const IMAGERY_PROVIDERS = Object.freeze({
     coverage: 'CONUS only',
     license: 'Public domain (USGS / USDA NAIP)',
     attribution: 'USGS The National Map: Orthoimagery (Public domain)',
+  }),
+  BASEMAP_AT: Object.freeze({
+    id: 'basemap-at-ortho',
+    label: 'basemap.at Austria Orthophoto (~0.8 m)',
+    url: 'https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg',
+    fallbackUrl: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
+    fallbackMaxZoom: 15,
+    maxZoom: 17,
+    approxResolutionM: 0.8,
+    coverage: 'Austria (basemap.at)',
+    license: 'CC BY 4.0',
+    attribution: 'basemap.at — Österreich Orthofoto 30cm (CC BY 4.0)',
   }),
   EOX_S2_2016: Object.freeze({
     id: 'eox-s2-2016',
@@ -67,17 +93,45 @@ export const IMAGERY_PROVIDERS = Object.freeze({
   }),
 });
 
-/** Check whether coordinates sit inside the contiguous United States NAIP footprint. */
-export function isWithinConus(coord) {
+function withinBbox(coord, bbox) {
   const lat = coord?.latDeg;
   const lon = coord?.lonDeg;
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
   return (
-    lat >= CONUS_BBOX.minLat
-    && lat <= CONUS_BBOX.maxLat
-    && lon >= CONUS_BBOX.minLon
-    && lon <= CONUS_BBOX.maxLon
+    lat >= bbox.minLat
+    && lat <= bbox.maxLat
+    && lon >= bbox.minLon
+    && lon <= bbox.maxLon
   );
+}
+
+/** Check whether coordinates sit inside the contiguous United States NAIP footprint. */
+export function isWithinConus(coord) {
+  return withinBbox(coord, CONUS_BBOX);
+}
+
+/** Check whether coordinates sit inside the Austria `basemap.at` orthophoto footprint. */
+export function isWithinAustria(coord) {
+  return withinBbox(coord, AUSTRIA_BBOX);
+}
+
+/**
+ * Resolve an out-of-coverage or `z0` regional tile URL to the global fallback
+ * template when zoom is within `fallbackMaxZoom`.
+ */
+export function resolveFallbackTileUrl(provider, failedUrl) {
+  if (!provider?.fallbackUrl || !failedUrl) return null;
+  const m = String(failedUrl).match(/\/(\d+)\/(\d+)\/(\d+)\.[a-z0-9]+(?:\?.*)?$/i);
+  if (!m) return null;
+  const z = Number(m[1]);
+  const y = m[2];
+  const x = m[3];
+  const maxFb = Number.isFinite(provider.fallbackMaxZoom) ? provider.fallbackMaxZoom : 15;
+  if (z > maxFb) return null;
+  return provider.fallbackUrl
+    .replace('{z}', String(z))
+    .replace('{y}', y)
+    .replace('{x}', x);
 }
 
 /**
@@ -87,7 +141,9 @@ export function isWithinConus(coord) {
  */
 export function selectImageryProvider(airport, { preferTerrainOnly = false } = {}) {
   if (preferTerrainOnly) return IMAGERY_PROVIDERS.TERRAIN_ONLY;
-  return isWithinConus(airport) ? IMAGERY_PROVIDERS.USGS_NAIP : IMAGERY_PROVIDERS.EOX_S2_2016;
+  if (isWithinConus(airport)) return IMAGERY_PROVIDERS.USGS_NAIP;
+  if (isWithinAustria(airport)) return IMAGERY_PROVIDERS.BASEMAP_AT;
+  return IMAGERY_PROVIDERS.EOX_S2_2016;
 }
 
 /** Convert geodetic WGS84 coordinates to Web Mercator slippy-map tile `(x, y)` at zoom `z`. */

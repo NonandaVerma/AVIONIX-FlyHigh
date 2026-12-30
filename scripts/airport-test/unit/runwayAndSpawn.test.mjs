@@ -14,13 +14,19 @@ import { computeAirportSpawn } from '../../../src/environment/spawnPosition.js';
 import { DEG_TO_RAD, headingError } from '../../../src/utils/units.js';
 import { distanceMeters, runwayRelativePosition } from '../../../src/navigation/geo.js';
 
-const ALL_AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
+const ALL_AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'LOWI', 'OMDB'];
 
-test('catalogue integration provides valid endpoints, designators, and widths for all five airports', () => {
+test('catalogue integration provides valid endpoints, designators, and widths for every airport', () => {
   const all = listAirports();
   assert.deepEqual(all.map((a) => a.icao), ALL_AIRPORTS);
   for (const ap of all) {
-    assert.equal(ap.runways.length, ap.icao === 'OMDB' ? 2 : 1);
+    /*
+      At least one runway, and the multi-runway fields really do carry more
+      than one. The previous form hard-coded `OMDB ? 2 : 1`, which made every
+      additional multi-runway airport a test failure rather than a test pass
+      — Innsbruck has a paved runway and a parallel grass strip.
+    */
+    assert.ok(ap.runways.length >= 1, `${ap.icao} has at least one runway`);
     for (const rw of ap.runways) {
       assert.ok(Number.isFinite(rw.ends.le.latDeg) && Number.isFinite(rw.ends.le.lonDeg));
       assert.ok(Number.isFinite(rw.ends.he.latDeg) && Number.isFinite(rw.ends.he.lonDeg));
@@ -28,6 +34,10 @@ test('catalogue integration provides valid endpoints, designators, and widths fo
     }
     assert.ok(AIRPORT_SPAWN_CONFIG[ap.icao], `Explicit spawn config exists for ${ap.icao}`);
   }
+
+  // The multi-runway path is exercised by more than one field.
+  const multi = all.filter((a) => a.runways.length > 1).map((a) => a.icao);
+  assert.deepEqual(multi.sort(), ['LOWI', 'OMDB'], 'both multi-runway fields load every runway');
 });
 
 test('computeRunwayGeometry places centre at pavement midpoint and aligns local -Z with le -> he', () => {

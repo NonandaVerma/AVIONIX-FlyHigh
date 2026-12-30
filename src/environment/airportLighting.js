@@ -73,6 +73,28 @@ export const RUNWAY_LIGHTING = {
   },
 
   /*
+    Innsbruck. An instrument airport in a valley, with high-intensity edge
+    lighting and an approach system — but NOT a precision runway in the CAT
+    II/III sense: the terrain makes a low-minima straight-in approach
+    impossible, which is why the published procedures are circling and RNP
+    rather than an ILS to 200 ft.
+  */
+  'LOWI/08/26': {
+    lightingClass: LIGHTING_CLASS.APPROACH,
+    approachLe: APPROACH_SYSTEM.MALSR,
+    approachHe: APPROACH_SYSTEM.NONE,
+    note: 'HIRL + PAPI; approach lighting to 08. Terrain precludes CAT II/III.',
+  },
+
+  /* The grass strip is unlit, and says so. */
+  'LOWI/08G/26G': {
+    lightingClass: LIGHTING_CLASS.NONE,
+    approachLe: APPROACH_SYSTEM.NONE,
+    approachHe: APPROACH_SYSTEM.NONE,
+    note: 'Unlit grass strip — no lighting of any kind.',
+  },
+
+  /*
     Dubai International. 13,124 ft, CAT IIIB both directions: centreline
     lighting, touchdown-zone bars and a full high-intensity approach system
     with sequenced flashers at each end.

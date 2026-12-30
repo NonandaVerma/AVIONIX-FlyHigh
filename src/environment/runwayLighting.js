@@ -103,6 +103,23 @@ export const PAPI_OFFSET_M = 15;
 /** PAPI is abeam this distance from the threshold, metres (~1,000 ft). */
 export const PAPI_FROM_THRESHOLD_M = 300;
 
+/**
+ * How many light units a PAPI has.
+ *
+ * P4 is the familiar four-box system. P2 is a two-box system fitted to
+ * shorter runways serving light aircraft, and it is NOT a cheaper P4 — it
+ * carries half the information. A P4 distinguishes "slightly low" from
+ * "much too low"; a P2 can only say above, on, or below. Rendering four
+ * boxes where two exist invents a precision the pilot will not have.
+ */
+export const PAPI_TYPE = { P2: 'P2', P4: 'P4' };
+
+/** Metres per foot, for the published displacement figures. */
+const FT_TO_M = 0.3048;
+
+/** Runway end lights sit at the pavement end, red to the runway. */
+export const END_LIGHTS_PER_SIDE = 5;
+
 export const LIGHT = {
   WHITE: '#fff4e2',
   AMBER: '#ffb02e',
@@ -110,6 +127,64 @@ export const LIGHT = {
   RED: '#ff3b30',
   BLUE: '#3aa0ff',
 };
+
+
+/**
+ * Where each end's LANDING THRESHOLD actually is, in ENU metres.
+ *
+ * ── WHY THIS IS NOT THE PAVEMENT END ──
+ * A displaced threshold is pavement you may roll on but may not land before.
+ * It exists because something off the end — terrain, a road, an obstacle —
+ * makes the approach over the first part of the runway unsafe, so the
+ * published threshold is moved inward and the approach slope is built to the
+ * NEW point.
+ *
+ * Everything that tells a pilot where to aim is therefore referenced to the
+ * displaced threshold, not the concrete: the green threshold bar, the PAPI,
+ * the touchdown zone, and the approach lighting that leads to it. Siting
+ * those at the pavement end does not merely look wrong — it aims the
+ * aeroplane at the obstacle the displacement exists to avoid.
+ *
+ * Four of this simulator's six airports have one. Dubai's 12R is displaced
+ * 2,345 ft, which is 715 m of error in where the glidepath appears to point.
+ *
+ * Lights that mark the PHYSICAL extent of the pavement — runway end lights,
+ * and the edge lights themselves — stay at the pavement ends, because the
+ * pavement is still there and is still usable for rollout.
+ *
+ * @param {object} geometry output of `computeSingleRunwayGeometry`
+ * @returns {{le:object, he:object, leDisplacedM:number, heDisplacedM:number}}
+ */
+export function thresholdPoints(geometry) {
+  const { paveLeEnu: le, paveHeEnu: he } = geometry;
+
+  const dx = he.x - le.x;
+  const dz = he.z - le.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const ux = dx / len;
+  const uz = dz / len;
+
+  /*
+    Clamped to the runway length. A data error that displaced a threshold past
+    the far end would otherwise put the aiming point behind the aeroplane,
+    and a PAPI off the end of the pavement is worse than no PAPI at all.
+  */
+  const read = (end) => {
+    const ft = geometry.ends?.[end]?.displacedFt;
+    if (!Number.isFinite(ft) || ft <= 0) return 0;
+    return Math.min(ft * FT_TO_M, len * 0.9);
+  };
+
+  const leDisplacedM = read('le');
+  const heDisplacedM = read('he');
+
+  return {
+    leDisplacedM,
+    heDisplacedM,
+    le: { x: le.x + ux * leDisplacedM, y: le.y ?? 0, z: le.z + uz * leDisplacedM },
+    he: { x: he.x - ux * heDisplacedM, y: he.y ?? 0, z: he.z - uz * heDisplacedM },
+  };
+}
 
 /**
  * Lay out every light for one runway.
@@ -127,6 +202,13 @@ export function runwayLights(geometry, spec = {}) {
   const lightingClass = spec.lightingClass ?? LIGHTING_CLASS.BASIC;
   const approachLe = spec.approachLe ?? APPROACH_SYSTEM.NONE;
   const approachHe = spec.approachHe ?? APPROACH_SYSTEM.NONE;
+
+  /*
+    The LANDING thresholds, which are not the pavement ends wherever a
+    displacement is published. Everything that says "aim here" hangs off
+    these; everything that says "the concrete stops here" hangs off `le`/`he`.
+  */
+  const thr = thresholdPoints(geometry);
 
   // Unit vector along the runway, and its perpendicular.
   const dx = he.x - le.x;
@@ -172,13 +254,30 @@ export function runwayLights(geometry, spec = {}) {
     const cautionFromLe = d > lengthM - cautionM;
     const cautionFromHe = d < cautionM;
 
+    /*
+      Pavement BEFORE a displaced threshold is not landing surface, and its
+      edge lights say so by showing RED to the arriving pilot while still
+      showing white to anyone rolling out or departing over them. A pilot who
+      sees red edge lights beneath them on short final is below and short of
+      the threshold.
+
+      This takes precedence over the amber caution colour: "you may not land
+      here" outranks "you are near the end".
+    */
+    const preThrFromLe = d < thr.leDisplacedM;
+    const preThrFromHe = d > lengthM - thr.heDisplacedM;
+
     for (const side of [1, -1]) {
       edges.push({
         x: cx + px * halfWidth * side,
         y: 0,
         z: cz + pz * halfWidth * side,
-        colourFromLe: cautionFromLe ? LIGHT.AMBER : LIGHT.WHITE,
-        colourFromHe: cautionFromHe ? LIGHT.AMBER : LIGHT.WHITE,
+        colourFromLe: preThrFromLe
+          ? LIGHT.RED : (cautionFromLe ? LIGHT.AMBER : LIGHT.WHITE),
+        colourFromHe: preThrFromHe
+          ? LIGHT.RED : (cautionFromHe ? LIGHT.AMBER : LIGHT.WHITE),
+        preThresholdFromLe: preThrFromLe,
+        preThresholdFromHe: preThrFromHe,
         kind: 'edge',
       });
     }
@@ -190,7 +289,10 @@ export function runwayLights(geometry, spec = {}) {
     why one bar carries two colours rather than there being two bars.
   */
   const thresholds = [];
-  for (const [end, dirSign] of [[le, 1], [he, -1]]) {
+  for (const [end, name, displacedM] of [
+    [thr.le, 'le', thr.leDisplacedM],
+    [thr.he, 'he', thr.heDisplacedM],
+  ]) {
     for (let i = 0; i < THRESHOLD_LIGHTS_PER_SIDE; i++) {
       const frac = (i + 0.5) / THRESHOLD_LIGHTS_PER_SIDE;
       for (const side of [1, -1]) {
@@ -199,11 +301,45 @@ export function runwayLights(geometry, spec = {}) {
           x: end.x + px * off,
           y: 0,
           z: end.z + pz * off,
-          // Approaching THIS end, it is green; from the runway, red.
+          /*
+            Green to the approach always. The red half of the split lens only
+            exists where the bar sits AT the pavement end — once the threshold
+            is displaced, the runway end lights below take that job, and a red
+            face here would put a stop signal in the middle of usable
+            pavement.
+          */
           colourApproach: LIGHT.GREEN,
-          colourFromRunway: LIGHT.RED,
-          end: dirSign === 1 ? 'le' : 'he',
+          colourFromRunway: displacedM > 0 ? null : LIGHT.RED,
+          displaced: displacedM > 0,
+          displacedM,
+          end: name,
           kind: 'threshold',
+        });
+      }
+    }
+  }
+
+  /*
+    Runway end lights — red, at the physical end of the pavement, facing back
+    down the runway. Where the threshold is co-located these are the red half
+    of the threshold fixture and are not duplicated here.
+  */
+  const ends = [];
+  for (const [end, name, displacedM] of [
+    [le, 'le', thr.leDisplacedM],
+    [he, 'he', thr.heDisplacedM],
+  ]) {
+    if (displacedM <= 0) continue;
+    for (let i = 0; i < END_LIGHTS_PER_SIDE; i++) {
+      const frac = (i + 0.5) / END_LIGHTS_PER_SIDE;
+      for (const side of [1, -1]) {
+        ends.push({
+          x: end.x + px * halfWidth * frac * side,
+          y: 0,
+          z: end.z + pz * halfWidth * frac * side,
+          colour: LIGHT.RED,
+          end: name,
+          kind: 'runwayEnd',
         });
       }
     }
@@ -220,21 +356,30 @@ export function runwayLights(geometry, spec = {}) {
   const precision = lightingClass === LIGHTING_CLASS.PRECISION;
   const withApproach = precision || lightingClass === LIGHTING_CLASS.APPROACH;
 
+  /*
+    All of these are referenced to the LANDING threshold, not the pavement.
+    The touchdown zone is measured from where you are permitted to touch
+    down, and the approach lighting is the lead-in to that same point.
+  */
+  const landingLengthM = Math.max(
+    1, lengthM - thr.leDisplacedM - thr.heDisplacedM,
+  );
+
   const centreline = precision
-    ? centrelineLights(le, he, ux, uz, lengthM)
+    ? centrelineLights(thr.le, thr.he, ux, uz, landingLengthM)
     : [];
 
   const tdz = precision
     ? [
-      ...touchdownZoneLights(le, ux, uz, px, pz, lengthM),
-      ...touchdownZoneLights(he, -ux, -uz, -px, -pz, lengthM),
+      ...touchdownZoneLights(thr.le, ux, uz, px, pz, landingLengthM),
+      ...touchdownZoneLights(thr.he, -ux, -uz, -px, -pz, landingLengthM),
     ]
     : [];
 
   const approach = withApproach
     ? [
-      ...approachLights(le, ux, uz, px, pz, approachLe).map((l) => ({ ...l, end: 'le' })),
-      ...approachLights(he, -ux, -uz, -px, -pz, approachHe).map((l) => ({ ...l, end: 'he' })),
+      ...approachLights(thr.le, ux, uz, px, pz, approachLe).map((l) => ({ ...l, end: 'le' })),
+      ...approachLights(thr.he, -ux, -uz, -px, -pz, approachHe).map((l) => ({ ...l, end: 'he' })),
     ]
     : [];
 
@@ -243,11 +388,26 @@ export function runwayLights(geometry, spec = {}) {
     a threshold findable without one. A runway with ALSF-2 does not need
     strobes to be found; it has sixty of them.
   */
+  /*
+    REIL is CONFIGURED, not inferred.
+
+    The old rule — "fitted wherever there is no approach system" — produced
+    strobes at every unlit-approach end in the simulator, including ends that
+    have none in the real world. Absence of an ALS makes REIL *plausible*, not
+    present. Where the config does not say, fall back to the old inference and
+    record that it was a guess.
+  */
+  const reilAt = (end, configured) => {
+    if (configured === true || configured === false) return configured;
+    const approach = end === 'le' ? approachLe : approachHe;
+    return approach === APPROACH_SYSTEM.NONE && lightingClass !== LIGHTING_CLASS.NONE;
+  };
+
   const reil = [
-    ...(approachLe === APPROACH_SYSTEM.NONE && lightingClass !== LIGHTING_CLASS.NONE
-      ? reilLights(le, px, pz, halfWidth).map((l) => ({ ...l, end: 'le' })) : []),
-    ...(approachHe === APPROACH_SYSTEM.NONE && lightingClass !== LIGHTING_CLASS.NONE
-      ? reilLights(he, -px, -pz, halfWidth).map((l) => ({ ...l, end: 'he' })) : []),
+    ...(reilAt('le', spec.reilLe)
+      ? reilLights(thr.le, px, pz, halfWidth).map((l) => ({ ...l, end: 'le' })) : []),
+    ...(reilAt('he', spec.reilHe)
+      ? reilLights(thr.he, -px, -pz, halfWidth).map((l) => ({ ...l, end: 'he' })) : []),
   ];
 
   return {
@@ -257,10 +417,23 @@ export function runwayLights(geometry, spec = {}) {
     tdz,
     approach,
     reil,
-    papi: [papiUnits(le, he, ux, uz, px, pz, halfWidth, 'le'),
-      papiUnits(he, le, -ux, -uz, -px, -pz, halfWidth, 'he')].flat(),
+    ends,
+    papi: [
+      /*
+        An explicit `null` means "this end has no PAPI", which `??` would have
+        swallowed as "unspecified" and quietly installed four boxes. The
+        distinction between absent config and a configured absence is the
+        whole point of recording it.
+      */
+      papiUnits(thr.le, ux, uz, px, pz, halfWidth, 'le',
+        'papiLe' in spec ? spec.papiLe : (spec.papi ?? PAPI_TYPE.P4)),
+      papiUnits(thr.he, -ux, -uz, -px, -pz, halfWidth, 'he',
+        'papiHe' in spec ? spec.papiHe : (spec.papi ?? PAPI_TYPE.P4)),
+    ].flat(),
     spacingM,
     cautionM,
+    landingLengthM,
+    landingThresholds: thr,
     lightingClass,
   };
 }
@@ -500,24 +673,39 @@ export function reilLights(threshold, px, pz, halfWidth) {
  * Left of the runway as seen by the landing pilot, which is why the
  * perpendicular is handed in already signed for that direction.
  */
-function papiUnits(threshold, _far, ux, uz, px, pz, halfWidth, end) {
+function papiUnits(threshold, ux, uz, px, pz, halfWidth, end, type = PAPI_TYPE.P4) {
+  if (type === null) return [];
   const baseX = threshold.x + ux * PAPI_FROM_THRESHOLD_M;
   const baseZ = threshold.z + uz * PAPI_FROM_THRESHOLD_M;
+
+  /*
+    A P2 is two boxes, not four. It is fitted to shorter runways serving
+    light aircraft and it carries strictly less information: above, on, or
+    below slope, with no "slightly" in between. Drawing four boxes where two
+    are installed shows the pilot a resolution the real field does not have.
+  */
+  const count = type === PAPI_TYPE.P2 ? 2 : 4;
   const units = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < count; i++) {
     /*
       Unit 1 is nearest the runway and has the HIGHEST angle, so it is the
       first to turn red as the aeroplane sinks below slope. Getting this order
       backwards reverses the whole indication — red over white would mean high
       instead of low, and the pilot would fly the wrong correction.
+
+      The angles straddle the nominal glidepath, so the offset is measured
+      from the middle of however many units there are.
     */
-    const angleDeg = PAPI_GLIDEPATH_DEG + (1.5 - i) * PAPI_UNIT_SPACING_DEG;
+    const angleDeg = PAPI_GLIDEPATH_DEG
+      + ((count - 1) / 2 - i) * PAPI_UNIT_SPACING_DEG;
     units.push({
       x: baseX + px * (halfWidth + PAPI_OFFSET_M + i * 2.5),
       y: 0.6,
       z: baseZ + pz * (halfWidth + PAPI_OFFSET_M + i * 2.5),
       angleDeg,
       end,
+      type,
+      unit: i + 1,
       kind: 'papi',
     });
   }
@@ -550,13 +738,30 @@ export function papiColour(unit, eye) {
  * renderer colours each unit independently.
  */
 export function papiIndication(units, eye) {
+  const total = units.length;
+  if (!total) return { whites: 0, reds: 0, verdict: 'NONE' };
+
   const whites = units.filter((u) => papiColour(u, eye) === LIGHT.WHITE).length;
-  return {
-    whites,
-    reds: units.length - whites,
-    verdict: whites === units.length ? 'HIGH'
-      : whites === 0 ? 'LOW'
-        : whites === 2 ? 'ON SLOPE'
-          : whites === 3 ? 'SLIGHTLY HIGH' : 'SLIGHTLY LOW',
-  };
+  const reds = total - whites;
+
+  /*
+    ON SLOPE is an EQUAL SPLIT, which is two-and-two on a P4 and one-and-one
+    on a P2 — not "two white" in both cases.
+
+    An earlier version tested `whites === 2` outright. On a four-box system
+    that is correct; on a two-box system two whites is every unit lit, which
+    means HIGH, and one-and-one — the on-slope indication — fell through to
+    "SLIGHTLY LOW". The pilot would have been told to climb while sitting
+    exactly on the glidepath.
+
+    A P2 has no "slightly" at all: with two units the only readings are all
+    white, all red, or the split.
+  */
+  const half = total / 2;
+  const verdict = whites === total ? 'HIGH'
+    : whites === 0 ? 'LOW'
+      : whites === half ? 'ON SLOPE'
+        : whites > half ? 'SLIGHTLY HIGH' : 'SLIGHTLY LOW';
+
+  return { whites, reds, verdict };
 }

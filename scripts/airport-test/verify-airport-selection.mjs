@@ -86,17 +86,18 @@ try {
     themeCheck.svgsInCards === 0 && themeCheck.overlaysInThumbs === 0,
     `svgs=${themeCheck.svgsInCards}, overlays=${themeCheck.overlaysInThumbs}`);
 
-  check('all 5 airport terrain images loaded with valid dimensions and matching paths',
-    themeCheck.imgs.length === 5
-    && themeCheck.imgs.every((i, idx) => i.complete && i.naturalWidth >= 400 && i.naturalHeight >= 225)
-    && themeCheck.imgs[0].src.endsWith('/khaf.jpg')
-    && themeCheck.imgs[1].src.endsWith('/ksql.jpg')
-    && themeCheck.imgs[2].src.endsWith('/kpao.jpg')
-    && themeCheck.imgs[3].src.endsWith('/eghi.jpg')
-    && themeCheck.imgs[4].src.endsWith('/omdb.jpg'),
+  const catalogue = listAirports();
+
+  check(`all ${catalogue.length} airport terrain images loaded with valid dimensions and matching paths`,
+    themeCheck.imgs.length === catalogue.length
+    && themeCheck.imgs.every((i, idx) => (
+      i.complete
+      && i.naturalWidth >= 400
+      && i.naturalHeight >= 225
+      && i.src.endsWith(`/${catalogue[idx].icao.toLowerCase()}.jpg`)
+    )),
     themeCheck.imgs.map((i) => `${i.src} (${i.naturalWidth}x${i.naturalHeight})`).join(', '));
 
-  const catalogue = listAirports();
   for (const ap of catalogue) {
     const text = await page.locator(`[data-testid="airport-card-${ap.icao}"]`).innerText();
     check(`${ap.icao} card shows catalogue name, ICAO, and runway`,
@@ -252,7 +253,7 @@ try {
 
     check(`responsive ${vp.name}: no overflow, ${vp.expectedCols}-col layout, 0 broken imgs`,
       layout.scrollWidth <= layout.clientWidth + 1
-      && layout.cardCount === 5
+      && layout.cardCount === catalogue.length
       && layout.minWidth >= 240
       && layout.maxColsInRow === vp.expectedCols
       && layout.footerPresent
@@ -292,7 +293,7 @@ try {
       await prodPage.waitForSelector('[data-testid="airport-selection-screen"]', { timeout: 15000 });
       const prodCards = await prodPage.locator('.airport-card').count();
       const prodSim = await prodPage.evaluate(() => Boolean(window.__sim));
-      check('production build ignores ?direct=1 and renders light selection screen', prodCards === 5 && !prodSim,
+      check('production build ignores ?direct=1 and renders light selection screen', prodCards === catalogue.length && !prodSim,
         `cards=${prodCards}, sim=${prodSim}`);
       await prodPage.close();
     }

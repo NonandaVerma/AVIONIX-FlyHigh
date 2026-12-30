@@ -103,6 +103,8 @@ canvas { display: block; }
 .pill.ready { color: var(--ok); border-color: #1d5c38; }
 .pill.loading { color: var(--warn); }
 .pill.error { color: var(--bad); border-color: #6b2222; }
+.pill.offline { color: var(--dim); }
+.pill.terrain-pill { font-size: 9px; padding: 2px 8px; margin-left: 0; }
 
 .row .val, .controls .val { min-width: 42px; text-align: right; flex: none; }
 .row input[type=range] { min-width: 0; }

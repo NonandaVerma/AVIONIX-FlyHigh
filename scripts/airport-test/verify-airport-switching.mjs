@@ -18,12 +18,13 @@
 import { chromium } from 'playwright-core';
 import { ensureDevServer } from '../flight-test/lib/devServer.js';
 import { getAirport } from '../../src/environment/airportCatalogue.js';
-import { computeRunwayGeometry } from '../../src/environment/runwayGeometry.js';
+import { selectImageryProvider } from '../../src/environment/imageryProvider.js';
+import { computeRunwayGeometry, computeRunwaysGeometry } from '../../src/environment/runwayGeometry.js';
 import { computeAirportSpawn } from '../../src/environment/spawnPosition.js';
 import { AIRPORT_SPAWN_CONFIG } from '../../src/environment/spawnConfig.js';
 import { distanceMeters } from '../../src/navigation/geo.js';
 
-const CYCLE = ['KHAF', 'KSQL', 'KPAO', 'OMDB', 'EGHI', 'KHAF'];
+const CYCLE = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'LOWI', 'OMDB', 'KHAF'];
 const R2D = 180 / Math.PI;
 const M_TO_FT = 1 / 0.3048;
 
@@ -45,6 +46,7 @@ async function verifyLegState(page, icao, prevIcao) {
   const cfg = AIRPORT_SPAWN_CONFIG[icao];
   const expectedSpawn = computeAirportSpawn(ap, cfg);
   const expectedGeom = computeRunwayGeometry(ap);
+  const expectedGeoms = computeRunwaysGeometry(ap);
 
   await page.waitForFunction(
     (targetIcao) => (
@@ -97,7 +99,7 @@ async function verifyLegState(page, icao, prevIcao) {
       if (o.name === 'airport-runway-group') runwayGroup = o;
       if (o.isMesh && o.geometry?.type === 'PlaneGeometry' && o.parent?.name?.startsWith('airport-runway')) {
         const p = o.geometry.parameters;
-        if (p.width >= 15 && p.height >= 500) {
+        if (p.width >= 15 && p.height >= 250) {
           allRunwayMeshes.push({
             parentName: o.parent.name,
             width: +p.width.toFixed(1),
@@ -173,13 +175,13 @@ async function verifyLegState(page, icao, prevIcao) {
     JSON.stringify(data.counts));
 
   if (ap.runways.length > 1) {
-    check(`[${icao}] all ${ap.runways.length} parallel runways rendered at full paved lengths`,
-      data.allRunwayMeshes.length === ap.runways.length
-      && data.allRunwayMeshes.every((r) => r.length > 4300),
+    check(`[${icao}] all ${ap.runways.length} parallel runways rendered at full published lengths`,
+      data.allRunwayMeshes.length === expectedGeoms.length
+      && expectedGeoms.every((g) => data.allRunwayMeshes.some((r) => Math.abs(r.length - g.lengthM) < 10)),
       JSON.stringify(data.allRunwayMeshes));
   }
 
-  const expectedImg = ap.country === 'US' ? 'usgs-naip' : 'eox-s2-2016';
+  const expectedImg = selectImageryProvider(ap).id;
   check(`[${icao}] terrain tiles active with expected provider`,
     data.terrain != null && data.terrain.terrainMeshes >= 1 && data.terrain.imageryProvider?.id === expectedImg,
     `meshes=${data.terrain?.terrainMeshes}, imagery=${data.terrain?.imageryProvider?.id}`);

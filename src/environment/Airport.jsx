@@ -18,6 +18,32 @@ import { AirportStructures } from './AirportStructures.jsx';
 import { WeatherVisuals } from '../weather/WeatherVisuals.jsx';
 
 const ASPHALT = '#2e3134';
+
+/**
+ * Runway surface colours, by the OurAirports surface code.
+ *
+ * Not cosmetic. Innsbruck has a paved runway AND a parallel grass strip, and
+ * drawing the grass one in asphalt would show the field as having two paved
+ * runways — which is a different airport. The surface is published data; it
+ * should be rendered rather than assumed.
+ */
+const SURFACE_COLOUR = {
+  ASP: ASPHALT,
+  CON: '#3a3d41',
+  GRASS: '#4a5c35',
+  GRS: '#4a5c35',
+  TURF: '#4a5c35',
+  GRVL: '#565049',
+  DIRT: '#5a4a39',
+  WATER: '#1d3c52',
+};
+
+/** Unknown surfaces fall back to asphalt — the commonest, and the safest guess. */
+const surfaceColour = (surface) => SURFACE_COLOUR[String(surface ?? '').toUpperCase()] ?? ASPHALT;
+
+/** Grass and gravel are rougher and far less reflective than pavement. */
+const surfaceRoughness = (surface) =>
+  (/GRASS|GRS|TURF|DIRT|GRVL/i.test(String(surface ?? '')) ? 1 : 0.95);
 const PAINT = '#e8e8e8';
 
 /** Centreline dashes + threshold bars + touchdown zone, drawn as flat planes. */
@@ -129,7 +155,14 @@ export function Airport({
         the channels saturate to pure white. weatherVisualModel.js keeps
         rayleigh inside [0.16, 0.30] for that reason, and says so.
       */}
-      <WeatherVisuals originAltM={airport.fieldElevationFt * 0.3048} />
+      {/*
+        The airport is passed so the sun is correct on the FIRST frame.
+        Solar position needs only a position and a clock, both of which are
+        known the moment a field is selected — waiting for the weather fetch
+        meant opening on a hardcoded noon and flipping to night eight seconds
+        later.
+      */}
+      <WeatherVisuals originAltM={airport.fieldElevationFt * 0.3048} airport={airport} />
 
       {/*
         Real terrain and aerial imagery, with the procedural terrain kept as a
@@ -167,7 +200,10 @@ export function Airport({
         >
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
             <planeGeometry args={[g.widthM, g.lengthM]} />
-            <meshStandardMaterial color={ASPHALT} roughness={0.95} />
+            <meshStandardMaterial
+              color={surfaceColour(g.surface)}
+              roughness={surfaceRoughness(g.surface)}
+            />
           </mesh>
           <RunwayMarkings
             length={g.lengthM}
@@ -175,11 +211,15 @@ export function Airport({
             leOffsetM={g.leExtensionM}
             heOffsetM={g.heExtensionM}
           />
-          {g === primaryGeom && (
-            <AirportStructures runway={primaryMetrics} realTerrain={useRealTerrain} />
-          )}
         </group>
       ))}
+
+      {/* Airport buildings, aprons, taxiways, signs, and night ramp lighting */}
+      <AirportStructures
+        runway={primaryMetrics}
+        primaryGeom={primaryGeom}
+        realTerrain={useRealTerrain}
+      />
 
       {/*
         Runway lighting, OUTSIDE the per-runway group on purpose.
@@ -193,6 +233,7 @@ export function Airport({
         <RunwayLightsNight
           key={`lights-${g.designator}`}
           geometry={g}
+          allRunways={runwayGeoms}
           origin={resolvedOrigin}
           activeEnd={activeEnd}
         />

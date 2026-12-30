@@ -20,7 +20,7 @@ import { getAirport } from '../../src/environment/airportCatalogue.js';
 import { computeRunwayGeometry, computeRunwaysGeometry } from '../../src/environment/runwayGeometry.js';
 import { distanceMeters, runwayRelativePosition } from '../../src/navigation/geo.js';
 
-const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
+const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'LOWI', 'OMDB'];
 mkdirSync(resolve(process.cwd(), 'test-results'), { recursive: true });
 
 let pass = 0;

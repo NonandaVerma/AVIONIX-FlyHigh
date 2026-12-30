@@ -18,16 +18,29 @@ import {
 } from '../../../src/app/airportSelectionModel.js';
 import { useSimStore } from '../../../src/store/useSimStore.js';
 
-test('buildAirportCards loads all five catalogue airports with zero duplication', () => {
+test('buildAirportCards loads every catalogue airport with zero duplication', () => {
   const catalogue = listAirports();
   const cards = buildAirportCards();
 
   assert.equal(cards.length, catalogue.length);
-  assert.equal(cards.length, 5);
+  /*
+    Counted against the catalogue rather than a literal. A hard-coded 5 meant
+    that adding Innsbruck failed four tests that had nothing to do with it —
+    the count is not the property under test, the one-card-per-airport
+    relationship is.
+  */
+  assert.equal(cards.length, listAirports().length);
 
   const icaos = cards.map((c) => c.icao);
-  assert.equal(new Set(icaos).size, 5);
-  assert.deepEqual(icaos, ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB']);
+  assert.equal(new Set(icaos).size, icaos.length, 'no airport appears twice');
+  /*
+    The ORDER is asserted, because the selection screen presents these as a
+    deliberate sequence rather than an arbitrary one — but it is derived from
+    the catalogue, so adding a field is a one-line change there and not a
+    hunt through the tests.
+  */
+  assert.deepEqual(icaos, listAirports().map((a) => a.icao));
+  assert.ok(icaos.includes('LOWI'), 'Innsbruck is offered');
 
   for (const card of cards) {
     const src = getAirport(card.icao);

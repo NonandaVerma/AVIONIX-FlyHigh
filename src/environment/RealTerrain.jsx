@@ -36,12 +36,20 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TilesRenderer, TilesPlugin, TilesRendererContext } from '3d-tiles-renderer/r3f';
-import { TerrariumMeshPlugin, XYZTilesOverlay } from '3d-tiles-renderer/plugins';
+import { TerrariumMeshPlugin } from '3d-tiles-renderer/plugins';
 import { WGS84_ELLIPSOID } from '3d-tiles-renderer';
 import { loadGeoid, geoidHeight, isGeoidLoaded } from '../utils/geoid.js';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
 import { computeRunwaysGeometry } from './runwayGeometry.js';
+import { getOsmAirportScenery } from './osmScenery.js';
+import { computeApronFlattenSpecs } from './osmSceneryGeometry.js';
 import { IMAGERY_PROVIDERS, selectImageryProvider, probeImageryProvider } from './imageryProvider.js';
+import { createImageryOverlay } from './regionalTilesOverlay.js';
+import {
+  INITIAL_ERROR_TARGET,
+  computeAdaptiveErrorTarget,
+  summarizeTerrainProgress,
+} from './terrainLoadModel.js';
 import { useSimStore } from '../store/useSimStore.js';
 
 /** Open elevation tiles — AWS Open Data, no account, no key. */
@@ -75,7 +83,12 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageC
     let alive = true;
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     setResolvedProvider(null);
-    onStageChange?.({ stage: 'probing-imagery', detail: `Probing ${candidateProvider.label}...`, imageryMode: null });
+    onStageChange?.({
+      stage: 'probing-imagery',
+      detail: `Probing ${candidateProvider.label}...`,
+      imageryMode: null,
+      terrainBadge: 'terrain init',
+    });
 
     probeImageryProvider(candidateProvider, airport, { signal: ac?.signal })
       .then((res) => {
@@ -91,6 +104,7 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageC
             stage: 'loading-terrain',
             detail: `${candidateProvider.label} unavailable — using terrain-only elevation`,
             imageryMode: chosen.id,
+            terrainBadge: 'terrain init',
           });
         } else {
           console.info(
@@ -100,6 +114,7 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageC
             stage: 'loading-terrain',
             detail: `Streaming ${chosen.label}...`,
             imageryMode: chosen.id,
+            terrainBadge: 'terrain init',
           });
         }
         setResolvedProvider(chosen);
@@ -192,17 +207,16 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageC
    */
   const terrainArgs = useMemo(() => {
     if (!resolvedProvider) return null;
-    const hasOverlay = Boolean(resolvedProvider.url && resolvedProvider.maxZoom > 0);
+    const overlay = createImageryOverlay(resolvedProvider);
+    const hasOverlay = Boolean(overlay);
     return {
       url: TERRARIUM_URL,
       maxZoom: MAX_ELEVATION_ZOOM,
       projection: 'ellipsoid',
-      useRecommendedSettings: true,
+      useRecommendedSettings: false,
       // `levels` is the LEVEL COUNT (0..levels-1); `maxZoom` is the terrain
       // plugin's own option and does not reach the overlay.
-      overlay: hasOverlay
-        ? new XYZTilesOverlay({ url: resolvedProvider.url, levels: resolvedProvider.maxZoom + 1 })
-        : null,
+      overlay,
       applyOverlayTexture: hasOverlay,
     };
   }, [resolvedProvider, airport.icao, loadId]);
@@ -219,10 +233,10 @@ export function RealTerrain({ airport = DEFAULT_AIRPORT, loadId = null, onStageC
 
   return (
     <group ref={groupRef} matrixAutoUpdate={false} onUpdate={(g) => g.matrix.copy(frame)}>
-      <TilesRenderer key={`${airport.icao}:${loadId ?? 0}:${resolvedProvider.id}`}>
+      <TilesRenderer key={`${airport.icao}:${loadId ?? 0}:${resolvedProvider.id}`} errorTarget={INITIAL_ERROR_TARGET}>
         <TilesPlugin plugin={TerrariumMeshPlugin} args={terrainArgs} />
         <RunwayFlattening airport={airport} frame={frame} />
-        <TerrainTuning onReady={onReady} provider={resolvedProvider} />
+        <TerrainTuning onReady={onReady} onStageChange={onStageChange} provider={resolvedProvider} />
       </TilesRenderer>
     </group>
   );
@@ -248,7 +262,7 @@ function RunwayFlattening({ airport, frame }) {
     try {
       const geoms = computeRunwaysGeometry(airport, originFor(airport));
       const flatMslM = (airport.fieldElevationFt ?? 0) * 0.3048 + RUNWAY_FLATTEN_OFFSET_M;
-      return geoms.map((g) => ({
+      const rwys = geoms.map((g) => ({
         cx: g.centerEnu.x,
         cz: g.centerEnu.z,
         sinH: Math.sin(g.headingRad),
@@ -257,6 +271,11 @@ function RunwayFlattening({ airport, frame }) {
         halfL: g.lengthM / 2 + RUNWAY_PAD_END_M,
         flatMslM,
       }));
+      const aprons = computeApronFlattenSpecs(
+        getOsmAirportScenery(airport.icao)?.aprons,
+        flatMslM,
+      );
+      return [...rwys, ...aprons];
     } catch {
       return null;
     }
@@ -414,14 +433,22 @@ function RunwayFlattening({ airport, frame }) {
  * Applies camera/LOD settings and reports load progress once the tiles
  * renderer context exists.
  */
-function TerrainTuning({ onReady, provider }) {
+function TerrainTuning({ onReady, onStageChange, provider }) {
   const { camera } = useThree();
   const tiles = useContext(TilesRendererContext);
   const reported = useRef(false);
   const counters = useRef({ modelsLoaded: 0, errors: 0 });
+  const errorTargetRef = useRef(INITIAL_ERROR_TARGET);
+  const throttleAccRef = useRef(0);
+  const lastStageKeyRef = useRef('');
+  const maxPctRef = useRef(0);
 
   useEffect(() => {
     if (!tiles) return;
+    tiles.errorTarget = INITIAL_ERROR_TARGET;
+    errorTargetRef.current = INITIAL_ERROR_TARGET;
+    lastStageKeyRef.current = '';
+    maxPctRef.current = 0;
     const onLoadModel = () => { counters.current.modelsLoaded++; };
     const onLoadError = () => { counters.current.errors++; };
     tiles.addEventListener('load-model', onLoadModel);
@@ -473,10 +500,57 @@ function TerrainTuning({ onReady, provider }) {
     };
   }, [tiles, provider]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     camera.updateMatrixWorld();
     if (!tiles) return;
-    if (!reported.current && tiles.visibleTiles?.size > 0) {
+
+    throttleAccRef.current += delta;
+    if (throttleAccRef.current < 0.25) return;
+    throttleAccRef.current = 0;
+
+    let terrainMeshes = 0;
+    tiles.group?.traverse((o) => {
+      if (o.isMesh) terrainMeshes++;
+    });
+
+    const visibleTilesSize = tiles.visibleTiles?.size ?? 0;
+    const nextTarget = computeAdaptiveErrorTarget({
+      visibleTilesSize,
+      terrainMeshes,
+      modelsLoaded: counters.current.modelsLoaded,
+      loadProgress: tiles.loadProgress,
+      isLoading: tiles.isLoading,
+    }, errorTargetRef.current);
+    const lodTightened = nextTarget < errorTargetRef.current;
+    if (lodTightened) {
+      errorTargetRef.current = nextTarget;
+      tiles.errorTarget = nextTarget;
+    }
+
+    const summary = summarizeTerrainProgress({
+      terrainMeshes,
+      loadProgress: tiles.loadProgress,
+      isLoading: tiles.isLoading,
+      failed: tiles.stats?.failed ?? 0,
+      loadErrors: counters.current.errors,
+      inCacheSinceLoad: tiles.stats?.inCacheSinceLoad ?? 0,
+      loaded: tiles.stats?.loaded ?? 0,
+      errorTarget: errorTargetRef.current,
+      lodTightened,
+    }, maxPctRef.current);
+    maxPctRef.current = summary.progressPct;
+
+    const stageKey = `${summary.stage}:${summary.badgeText ?? ''}`;
+    if (stageKey !== lastStageKeyRef.current) {
+      lastStageKeyRef.current = stageKey;
+      onStageChange?.({
+        stage: summary.stage,
+        progressPct: summary.progressPct,
+        terrainBadge: summary.badgeText,
+      });
+    }
+
+    if (!reported.current && summary.isReady) {
       reported.current = true;
       onReady?.(tiles);
     }

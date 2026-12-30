@@ -423,6 +423,61 @@ const RAW_AIRPORTS = [
     ],
   },
   {
+    /*
+      Innsbruck. Added for the terrain as much as the airport: it sits on the
+      floor of the Inn valley with the Nordkette rising about 2,000 m within
+      three kilometres of the runway on one side and the Patscherkofel on the
+      other. The Terrarium DEM already carries all of it, so the approach is
+      genuinely the one that makes this a special-qualification airport in
+      real life.
+    */
+    sourceId: '4431',
+    icao: 'LOWI',
+    iata: 'INN',
+    name: 'Innsbruck Airport',
+    displayName: 'Innsbruck',
+    type: 'large_airport',
+    municipality: 'Innsbruck',
+    region: 'AT-7',
+    country: 'AT',
+    latDeg: 47.260278,
+    lonDeg: 11.343889,
+    fieldElevationFt: 1907,
+    runways: [
+      {
+        sourceId: '233580',
+        designator: '08/26',
+        lengthFt: 6562,
+        widthFt: 148,
+        surface: 'ASP',
+        lighted: true,
+        closed: false,
+        le: { ident: '08', latDeg: 47.258801, lonDeg: 11.330922, elevFt: 1913, headingDegT: 81, displacedFt: 197 },
+        he: { ident: '26', latDeg: 47.261632, lonDeg: 11.357028, elevFt: 1900, headingDegT: 261, displacedFt: null },
+      },
+      {
+        /*
+          The parallel GRASS strip, used by gliders and light aircraft.
+
+          Included rather than dropped because it is really there and is
+          visible from the paved runway — but it carries its surface and its
+          `lighted: false` honestly, so it renders as grass and stays dark at
+          night. Dropping it would have been simpler; showing it as a second
+          lit asphalt runway would have been a lie about the airport.
+        */
+        sourceId: '608401',
+        designator: '08G/26G',
+        lengthFt: 1148,
+        widthFt: 164,
+        surface: 'GRASS',
+        lighted: false,
+        closed: false,
+        le: { ident: '08G', latDeg: 47.261341, lonDeg: 11.337468, elevFt: 1909, headingDegT: 81, displacedFt: null },
+        he: { ident: '26G', latDeg: 47.261833, lonDeg: 11.342033, elevFt: 1906, headingDegT: 261, displacedFt: null },
+      },
+    ],
+  },
+  {
     sourceId: '5235',
     icao: 'OMDB',
     iata: 'DXB',

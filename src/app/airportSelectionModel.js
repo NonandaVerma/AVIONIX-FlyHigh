@@ -26,6 +26,7 @@ const US_STATES = Object.freeze({
 const COUNTRY_NAMES = Object.freeze({
   US: 'USA',
   GB: 'United Kingdom',
+  AT: 'Austria',
   AE: 'United Arab Emirates',
 });
 
@@ -59,6 +60,12 @@ export const AIRPORT_IMAGERY = Object.freeze({
     source: 'AWS Terrarium DEM + EOX Sentinel-2 cloudless 2024',
     license: 'CC BY-NC-SA 4.0 (EOX IT Services GmbH / Copernicus Sentinel 2024)',
   }),
+  LOWI: Object.freeze({
+    src: '/images/airports/lowi.jpg',
+    type: '3D geographical terrain render',
+    source: 'AWS Terrarium DEM + basemap.at Austria Orthophoto',
+    license: 'CC BY 4.0 (basemap.at / AWS Open Data)',
+  }),
   OMDB: Object.freeze({
     src: '/images/airports/omdb.jpg',
     type: '3D geographical terrain render',
@@ -80,7 +87,7 @@ export function formatCoord(deg, posHemisphere, negHemisphere) {
 }
 
 export function formatLocation(airport) {
-  const omitRegion = airport.country === 'GB' || airport.country === 'AE';
+  const omitRegion = airport.country === 'GB' || airport.country === 'AT' || airport.country === 'AE';
   const regionName = airport.region ? (US_STATES[airport.region] || (omitRegion ? null : airport.region)) : null;
   const countryName = airport.country ? (COUNTRY_NAMES[airport.country] || airport.country) : null;
   const parts = [airport.municipality, regionName, countryName].filter(Boolean);

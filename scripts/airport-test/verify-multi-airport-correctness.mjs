@@ -17,9 +17,10 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ensureDevServer } from '../flight-test/lib/devServer.js';
 import { getAirport } from '../../src/environment/airportCatalogue.js';
+import { selectImageryProvider } from '../../src/environment/imageryProvider.js';
 import { computeRunwayGeometry, computeRunwaysGeometry } from '../../src/environment/runwayGeometry.js';
 
-const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'OMDB'];
+const AIRPORTS = ['KHAF', 'KSQL', 'KPAO', 'EGHI', 'LOWI', 'OMDB'];
 mkdirSync(resolve(process.cwd(), 'test-results'), { recursive: true });
 
 let pass = 0;
@@ -51,6 +52,7 @@ try {
     const appErrors = [];
     const naip404s = [];
     const eoxUrls = [];
+    const basemapUrls = [];
 
     page.on('pageerror', (e) => pageErrors.push(e.message));
     page.on('console', (m) => {
@@ -63,6 +65,7 @@ try {
     page.on('response', (res) => {
       if (res.status() === 404 && res.url().includes('nationalmap.gov')) naip404s.push(res.url());
       if (res.status() >= 200 && res.status() < 400 && res.url().includes('eox.at')) eoxUrls.push(res.url());
+      if (res.status() >= 200 && res.status() < 400 && res.url().includes('mapsneu.wien.gv.at')) basemapUrls.push(res.url());
     });
 
     await page.goto(server.url, { waitUntil: 'domcontentloaded' });
@@ -156,11 +159,13 @@ try {
       };
     }, { expectedGeom: geom, expectedGeoms: geoms });
 
-    const expectedProviderId = ap.country === 'US' ? 'usgs-naip' : 'eox-s2-2016';
+    const expectedProviderId = selectImageryProvider(ap).id;
     check(`[${icao}] imagery provider = ${expectedProviderId}, textured=${probe.terrainStats?.texturedTerrainMeshes}`,
       probe.terrainStats?.imageryProvider?.id === expectedProviderId && (probe.terrainStats?.texturedTerrainMeshes ?? 0) >= 6);
     check(`[${icao}] ZERO USGS NAIP 404 requests`, naip404s.length === 0, `naip404s=${naip404s.length}`);
-    if (ap.country !== 'US') {
+    if (expectedProviderId === 'basemap-at-ortho') {
+      check(`[${icao}] basemap.at Austria Orthophoto tiles streamed (HTTP 200)`, basemapUrls.length >= 4, `basemapTiles=${basemapUrls.length}`);
+    } else if (ap.country !== 'US') {
       check(`[${icao}] EOX Sentinel-2 tiles streamed (HTTP 200)`, eoxUrls.length >= 4, `eoxTiles=${eoxUrls.length}`);
     }
 

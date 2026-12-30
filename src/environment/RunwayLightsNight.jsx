@@ -25,6 +25,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
 import { runwayLights, taxiwayLights, papiColour, LIGHT } from './runwayLighting.js';
+import { getOsmAirportScenery } from './osmScenery.js';
 import { lightingFor } from './airportLighting.js';
 import { haloTexture, coreTexture } from './lightSprites.js';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
@@ -69,7 +70,7 @@ const tmpColor = new THREE.Color();
  * @param {object} origin        scene origin, for the aircraft ENU conversion
  * @param {string} activeEnd     which end is being landed towards: 'le' | 'he'
  */
-export function RunwayLightsNight({ geometry, origin, activeEnd = 'le' }) {
+export function RunwayLightsNight({ geometry, allRunways = null, origin, activeEnd = 'le' }) {
   const pointsRef = useRef();
   const matRef = useRef();
   const coreRef = useRef();
@@ -80,7 +81,7 @@ export function RunwayLightsNight({ geometry, origin, activeEnd = 'le' }) {
   } = useMemo(() => {
     const spec = lightingFor(geometry.icao, geometry.designator);
     const {
-      edges, thresholds, centreline, tdz, approach, reil, papi,
+      edges, thresholds, ends: runwayEnds, centreline, tdz, approach, reil, papi,
     } = runwayLights(geometry, spec);
 
     // The runway's own axis, for placing the parallel taxiway.
@@ -108,11 +109,22 @@ export function RunwayLightsNight({ geometry, origin, activeEnd = 'le' }) {
 
     /*
       Threshold bars: green at the end being landed TOWARDS, red at the end
-      behind. Same split-lens fixtures, opposite faces.
+      behind. Where the threshold sits on the pavement end those are the two
+      faces of one split-lens fixture.
+
+      Where the threshold is DISPLACED they are not. The bar has moved
+      hundreds of metres down the runway and has no red face at all — the red
+      belongs to the runway end lights below, back at the concrete — so a
+      displaced bar seen from behind contributes nothing rather than planting
+      a stop signal in the middle of usable pavement.
     */
     for (const t of thresholds) {
-      push(t, t.end === activeEnd ? t.colourApproach : t.colourFromRunway);
+      const colour = t.end === activeEnd ? t.colourApproach : t.colourFromRunway;
+      if (colour) push(t, colour);
     }
+
+    // Red, at the physical end of the pavement. Only exists where displaced.
+    for (const e of runwayEnds) push(e, e.colour);
 
     /*
       Centreline carries the same directional coding as the edge caution: the
@@ -149,20 +161,44 @@ export function RunwayLightsNight({ geometry, origin, activeEnd = 'le' }) {
       two places agreeing about an offset, which is two places to get it
       wrong.
     */
-    const half = lengthM * 0.4;
-    const taxiOffset = widthM / 2 + 70;
-    const taxiPath = [
-      {
-        x: centre.x - ux * half + px * taxiOffset,
-        z: centre.z - uz * half + pz * taxiOffset,
-      },
-      {
-        x: centre.x + ux * half + px * taxiOffset,
-        z: centre.z + uz * half + pz * taxiOffset,
-      },
-    ];
-    const taxi = taxiwayLights(taxiPath, 18);
-    for (const l of [...taxi.edges, ...taxi.centre]) push(l, l.colour);
+    const osmTaxiways = getOsmAirportScenery(geometry.icao)?.taxiways;
+    if (osmTaxiways?.length) {
+      if (geometry.isPrimary) {
+        const rwyList = Array.isArray(allRunways) && allRunways.length ? allRunways : [geometry];
+        const insideRunway = (lx, lz) => rwyList.some((rw) => {
+          const dx = lx - rw.centerEnu.x;
+          const dz = lz - rw.centerEnu.z;
+          const sinH = Math.sin(rw.headingRad);
+          const cosH = Math.cos(rw.headingRad);
+          const along = dx * sinH - dz * cosH;
+          const across = dx * cosH + dz * sinH;
+          return Math.abs(along) <= rw.lengthM / 2 + 2 && Math.abs(across) <= rw.widthM / 2 + 2;
+        });
+
+        for (const tw of osmTaxiways.slice(0, 120)) {
+          const path = tw.points.map(([x, z]) => ({ x, z }));
+          const taxi = taxiwayLights(path, tw.widthM ?? 15);
+          for (const l of [...taxi.edges, ...taxi.centre]) {
+            if (!insideRunway(l.x, l.z)) push(l, l.colour);
+          }
+        }
+      }
+    } else {
+      const half = lengthM * 0.4;
+      const taxiOffset = widthM / 2 + 70;
+      const taxiPath = [
+        {
+          x: centre.x - ux * half + px * taxiOffset,
+          z: centre.z - uz * half + pz * taxiOffset,
+        },
+        {
+          x: centre.x + ux * half + px * taxiOffset,
+          z: centre.z + uz * half + pz * taxiOffset,
+        },
+      ];
+      const taxi = taxiwayLights(taxiPath, 18);
+      for (const l of [...taxi.edges, ...taxi.centre]) push(l, l.colour);
+    }
 
     // PAPI starts red and is recoloured every frame from the aircraft.
     const papiStart = pos.length / 3;

@@ -56,7 +56,7 @@ const KEEP_TYPES = new Set(['large_airport', 'medium_airport', 'small_airport'])
  * at the equator. That is accepted rather than corrected — it keeps this
  * filter trivially auditable, and the result is still a generous local area.
  */
-const CENTRE_IDENTS = ['KHAF', 'EGHI', 'OMDB'];
+const CENTRE_IDENTS = ['KHAF', 'EGHI', 'OMDB', 'LOWI'];
 
 /** Minimal CSV reader: OurAirports quotes every field and escapes "" inside. */
 function parseCsv(text) {

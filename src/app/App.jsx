@@ -154,6 +154,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
   const showInstruments = useSimStore((s) => s.showInstruments);
   const showPanels = useSimStore((s) => s.showPanels);
   const showDebug = useSimStore((s) => s.showDebug);
+  const useRealTerrain = useSimStore((s) => s.useRealTerrain);
 
   const poseRef = useRef({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
   const r3fRef = useRef({ camera: null, gl: null, scene: null });
@@ -303,7 +304,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
   }, [loadGeneration, setAirportLoadStage]);
 
   const handleTerrainReady = useCallback(() => {
-    setAirportLoadStage(loadGeneration, { stage: 'ready' });
+    setAirportLoadStage(loadGeneration, { stage: 'ready', progressPct: 100, terrainBadge: null });
   }, [loadGeneration, setAirportLoadStage]);
 
   const handleChangeAirport = useCallback(() => {
@@ -358,6 +359,14 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
             <strong>Cessna 172S</strong>
             <span className="dim">{sceneAirport.icao} · {sceneAirport.name} · RWY {sceneAirport.runway.designator}</span>
             <span className={`pill ${status}`}>{status}</span>
+            {useRealTerrain && status === 'ready' && airportLoadState?.terrainBadge && (
+              <span
+                className={`pill terrain-pill ${airportLoadState.stage === 'offline' ? 'offline' : 'loading'}`}
+                data-testid="terrain-pill"
+              >
+                {airportLoadState.terrainBadge}
+              </span>
+            )}
             <button
               type="button"
               className="tiny-btn change-airport-btn"

@@ -49,12 +49,32 @@ const SUN_DISTANCE = 500;
  * yet reported a position — a few hundred milliseconds at startup. Returning
  * a null sun instead would make the scene flash black on load.
  */
-function sunFromSnapshot(snapshot) {
-  const lat = snapshot?.position?.latDeg;
-  const lon = snapshot?.position?.lonDeg;
-  const ms = snapshot?.time?.validTimeMs;
+function sunFromSnapshot(snapshot, fallbackAirport) {
+  /*
+    The WEATHER snapshot is the preferred source, because it carries the
+    simulation clock — which may be accelerated or set to a target time.
+
+    But it arrives over the network, and until it does we already know
+    everything the sun needs: the selected airport's latitude and longitude,
+    and the wall clock. Waiting for a fetch to decide whether it is day was
+    a self-inflicted problem, and a bad one — the scene opened on a confident
+    bright noon for about eight seconds and then flipped to night, which
+    reads as a broken renderer rather than as loading.
+
+    So: use the snapshot when it exists, and fall back to the airport and the
+    real clock rather than to a hardcoded midday.
+  */
+  const lat = snapshot?.position?.latDeg ?? fallbackAirport?.latDeg;
+  const lon = snapshot?.position?.lonDeg ?? fallbackAirport?.lonDeg;
+  const ms = snapshot?.time?.validTimeMs ?? Date.now();
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(ms)) {
-    return { elevationDeg: 45, azimuthDeg: 225, position: [-260, 340, -220] };
+    /*
+      Only reached before an airport is selected at all. Kept dim rather than
+      bright: opening dark and brightening is a far less jarring correction
+      than opening bright and going dark, because the eye reads the first as
+      loading and the second as a fault.
+    */
+    return { elevationDeg: -4, azimuthDeg: 225, position: [-260, -40, -220] };
   }
   const { elevationDeg, azimuthDeg } = solarPosition(lat, lon, ms);
   const v = sunVector(elevationDeg, azimuthDeg);
@@ -221,7 +241,7 @@ function CloudDecks({ layers, opacity, baseMslM, originAltM, color = '#f2f6fa' }
  * @param {number} originAltM scene origin altitude (MSL metres), so cloud
  *   bases given in MSL land at the right height in the local ENU frame.
  */
-export function WeatherVisuals({ originAltM = 0 }) {
+export function WeatherVisuals({ originAltM = 0, airport = null }) {
   const { scene } = useThree();
 
   const sunRef = useRef();
@@ -253,7 +273,7 @@ export function WeatherVisuals({ originAltM = 0 }) {
   useEffect(() => {
     const read = () => {
       const base = visualTargets(weather.snapshot);
-      const sun = sunFromSnapshot(weather.snapshot);
+      const sun = sunFromSnapshot(weather.snapshot, airport);
       /*
         Weather first, then time of day on top of it. The order is the whole
         point: daylight SCALES what the cloud cover decided, so an overcast
@@ -296,7 +316,12 @@ export function WeatherVisuals({ originAltM = 0 }) {
     read();
     const id = setInterval(read, 1000);
     return () => clearInterval(id);
-  }, []);
+    /*
+      Re-seeded when the airport changes, so switching fields gets that
+      field's daylight on the first frame rather than carrying the previous
+      one's across the transition.
+    */
+  }, [airport?.latDeg, airport?.lonDeg]);
 
   // Make sure a fog object exists to mutate. App.jsx declares one as a direct
   // <Canvas> child; this is the safety net if that ever changes, and it keeps

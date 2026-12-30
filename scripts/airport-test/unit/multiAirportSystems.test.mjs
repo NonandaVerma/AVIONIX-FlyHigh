@@ -10,6 +10,8 @@ import { getAirport, normaliseAirportRecord } from '../../../src/environment/air
 import {
   IMAGERY_PROVIDERS,
   isWithinConus,
+  isWithinAustria,
+  resolveFallbackTileUrl,
   selectImageryProvider,
   sampleTileUrlFor,
   probeImageryProvider,
@@ -43,6 +45,26 @@ test('imagery provider selects USGS NAIP for CONUS and EOX Sentinel-2 2016 CC BY
 
   const sample = sampleTileUrlFor(eghiProvider, eghi, 13);
   assert.match(sample, /^https:\/\/tiles\.maps\.eox\.at\/wmts\/1\.0\.0\/s2cloudless_3857\/default\/g\/13\/\d+\/\d+\.jpg$/);
+
+  const lowi = getAirport('LOWI');
+  assert.equal(isWithinAustria(lowi), true, 'LOWI should sit inside Austria bbox');
+  assert.equal(isWithinConus(lowi), false);
+  const lowiProvider = selectImageryProvider(lowi);
+  assert.equal(lowiProvider.id, IMAGERY_PROVIDERS.BASEMAP_AT.id);
+  assert.equal(lowiProvider.license, 'CC BY 4.0');
+  assert.ok(lowiProvider.approxResolutionM < 2);
+  assert.match(
+    sampleTileUrlFor(lowiProvider, lowi, 13),
+    /^https:\/\/mapsneu\.wien\.gv\.at\/basemap\/bmaporthofoto30cm\/normal\/google3857\/13\/\d+\/\d+\.jpeg$/,
+  );
+  assert.equal(
+    resolveFallbackTileUrl(lowiProvider, 'https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/0/0/0.jpeg'),
+    'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/0/0/0.jpg',
+  );
+  assert.equal(
+    resolveFallbackTileUrl(lowiProvider, 'https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/16/22981/34833.jpeg'),
+    null,
+  );
 
   assert.equal(selectImageryProvider(eghi, { preferTerrainOnly: true }).id, 'terrain-only');
 

@@ -28,6 +28,23 @@ export const AIRPORT_SPAWN_CONFIG = Object.freeze({
     quality: 'DERIVED',
     notes: 'RWY 12 lineup 60 m forward of physical le endpoint; aligns with legacy ~-700 m mid-offset while placing C172S near departure end.',
   }),
+  LOWI: Object.freeze({
+    icao: 'LOWI',
+    runwayDesignator: '08/26',
+    /*
+      Lined up on 08, the direction with the displaced threshold. The valley
+      runs east-west, so both directions are hemmed in; 08 is the one that
+      departs toward the wider part of the valley.
+    */
+    runwayDirectionIdent: '08',
+    referenceEnd: 'le',
+    alongTrackOffsetM: 60,
+    lateralOffsetM: 0,
+    altitudeReference: 'AIRPORT_FIELD_ELEVATION_FT',
+    source: 'DERIVED_FROM_RUNWAY_ENDPOINTS',
+    quality: 'DERIVED',
+    notes: 'RWY 08 lineup 60 m forward of the physical le endpoint, as at the other fields.',
+  }),
   KSQL: Object.freeze({
     icao: 'KSQL',
     runwayDesignator: '12/30',
