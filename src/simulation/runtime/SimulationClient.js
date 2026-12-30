@@ -126,6 +126,19 @@ export class SimulationClient {
           this._probeResolve?.(data);
           break;
 
+        /*
+          The worker is the AUTHORITY on which failures are active, not the UI.
+
+          The panel renders from this echo rather than from what it just sent,
+          so a failure key the model rejected can never appear switched on in
+          the cockpit while being gated by nothing — the one way a failure
+          system can lie to an instructor.
+        */
+        case 'failures':
+          this.failures = data.active;
+          this._emit('failures', data);
+          break;
+
         case 'error':
           this.error = data.message;
           console.error('[FDM worker]', data.message, data.stack);
@@ -229,6 +242,20 @@ export class SimulationClient {
       this.worker?.postMessage({ type: 'probe', payload: keys });
     });
   }
+
+  /**
+   * Inject or clear failures.
+   *
+   * Fire-and-forget: the worker echoes the state it actually adopted back as
+   * a `failures` event, and that echo is what the UI renders. Nothing here
+   * assumes the request was honoured.
+   *
+   * @param {object} map `{ engineFailure: true, alternator: false, ... }`
+   */
+  setFailures(map) { this.worker?.postMessage({ type: 'failures', payload: map }); }
+
+  /** Everything healthy again — the instructor's panic button. */
+  clearFailures() { this.worker?.postMessage({ type: 'failures', payload: { clearAll: true } }); }
 
   pause() { this.worker?.postMessage({ type: 'pause' }); }
   resume() { this.worker?.postMessage({ type: 'start' }); }

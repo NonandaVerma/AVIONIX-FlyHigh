@@ -36,6 +36,7 @@ import { startWeather, relocateWeather, stopWeather } from '../weather/weatherRu
 import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 import { HardwarePanel } from './HardwarePanel.jsx';
 import { AutopilotPanel } from './AutopilotPanel.jsx';
+import { FailuresPanel } from './FailuresPanel.jsx';
 import { navigation } from '../navigation/navigationState.js';
 
 // Phase D: Selected airport record drives origin, terrain frame, endpoint-anchored
@@ -392,6 +393,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
                 other control surfaces rather than the telemetry readouts, and
                 opens no socket until the pilot presses connect. */}
             <AutopilotPanel />
+            <FailuresPanel />
             <HardwarePanel />
             <KeyboardPanel />
             <InstructorPanel

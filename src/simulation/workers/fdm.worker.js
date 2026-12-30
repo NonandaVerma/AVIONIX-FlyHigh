@@ -12,6 +12,9 @@
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { T, TELEMETRY_SOURCES, CONTROL_DEFAULTS, ENVIRONMENT_DEFAULTS } from '../telemetry.js';
 import { createElectricalFuelSystem } from '../systems/electricalFuel.js';
+import {
+  createFailureSystem, applyFailuresToCommands, applyFailuresToInstruments,
+} from '../systems/failures.js';
 
 const SIM_RATE = 120;
 const DT = 1 / SIM_RATE;
@@ -114,6 +117,39 @@ const appliedEnvironment = {};
  * decoration, not a system. See simulation/systems/electricalFuel.js.
  */
 const systems = createElectricalFuelSystem();
+/*
+  Injected failures. Booleans only — see `systems/failures.js` for why this
+  is state the worker GATES on rather than values written into JSBSim.
+*/
+const failures = createFailureSystem();
+
+/**
+ * The readings trapped in the system when a blockage began.
+ *
+ * A blocked pitot or static port traps the pressure that was there at the
+ * moment it blocked, so the needle FREEZES where it was — it does not fall to
+ * zero. These are captured on the healthy frames and held once a blockage is
+ * active, which is why they live outside `failures.js`: that module is
+ * stateless booleans by design.
+ */
+const frozenInstruments = { iasKt: 0, altFt: 0 };
+
+/**
+ * The commands the ELECTRICAL model should see.
+ *
+ * The alternator has to be gated here rather than in `applyControls()`,
+ * because `systems.step()` runs first and its output (bus volts, battery
+ * charge, mixture) is what `applyControls()` then consumes. Gating it after
+ * the fact would show a dead alternator on the ammeter while the battery
+ * cheerfully kept charging.
+ *
+ * Returns the live `controls` object unchanged when nothing has failed, so
+ * the healthy path — which runs 120 times a second — allocates nothing.
+ */
+function electricalCommands() {
+  if (!failures.is('alternator')) return controls;
+  return { ...controls, alternator: 0 };
+}
 /** Latest systems output, published into telemetry each batch. */
 let systemsState = {
   starterAllowed: false, mixture: 1, busVolts: 0, busAmps: 0,
@@ -191,7 +227,7 @@ function resetToStart() {
 
   Object.assign(controls, CONTROL_DEFAULTS);
   systems.reset();
-  systemsState = systems.step(controls, 0, 0);
+  systemsState = systems.step(electricalCommands(), 0, 0);
   applyControls();
   // Let the gear springs settle before anyone looks at the state.
   for (let i = 0; i < 240; i++) sdk.run();
@@ -205,6 +241,18 @@ function resetToStart() {
 
 function applyControls() {
   const c = controls;
+  /*
+    Failures gate the commands on their way out, in the one place commands
+    cross into JSBSim.
+
+    Gating here rather than giving failures their own write path means a
+    failure cannot be bypassed by another code path, cannot be forgotten when
+    a new control is added, and is trivially reversible — clearing the flag
+    makes the very next frame healthy again. A failure with its own write path
+    can leave the aircraft subtly broken after the instructor has cleared it,
+    which is the classic defect in simulator failure systems.
+  */
+  const failed = applyFailuresToCommands(c, systemsState, failures);
   // JSBSim's elevator command is negative for nose-up, and its rudder command
   // is negative for nose-right (Cndr < 0). Invert both once here so +1 = nose up / nose right.
   S('fcs/elevator-cmd-norm', -c.elevator);
@@ -214,7 +262,8 @@ function applyControls() {
   S('fcs/throttle-cmd-norm', c.throttle);
   // Mixture comes from the SYSTEMS model, not straight from the command: a
   // closed fuel valve starves the engine regardless of where the red knob is.
-  S('fcs/mixture-cmd-norm', systemsState.mixture);
+  // An engine failure or fuel starvation closes that same valve.
+  S('fcs/mixture-cmd-norm', failed.mixture);
   S('fcs/flap-cmd-norm', c.flap);
   S('gear/gear-cmd-norm', c.gear);
 
@@ -223,11 +272,13 @@ function applyControls() {
   S('fcs/right-brake-cmd-norm', brake);
   S('fcs/center-brake-cmd-norm', brake);
 
-  S('propulsion/magneto_cmd', c.magnetos);
+  // A failed magneto removes its own bit from whatever the pilot selected,
+  // so the standard mag check stays diagnostic: the drop is on ONE side.
+  S('propulsion/magneto_cmd', failed.magnetos);
   // The starter only turns if the electrical system can turn it. Without the
   // master on, or with a flat battery, cranking does nothing — which is the
   // whole point of having a master switch.
-  S('propulsion/starter_cmd', systemsState.starterAllowed ? c.starter : 0);
+  S('propulsion/starter_cmd', systemsState.starterAllowed ? failed.starter : 0);
 }
 
 /**
@@ -271,6 +322,10 @@ function applyEnvironment() {
 }
 
 // ── Telemetry out ───────────────────────────────────────────────────────────
+
+/** Telemetry stores SI; the instrument gating works in pilot units. */
+const KT_PER_MS = 0.514444;
+const FT_PER_M = 0.3048;
 
 function snapshot() {
   const buf = new Float64Array(T.LENGTH);
@@ -317,6 +372,43 @@ function snapshot() {
   buf[T.ENGINE_RUNNING] = P('propulsion/engine[0]/set-running') > 0.5 ? 1 : 0;
   // c172p has no stall-warner property; derive it. ~15° is the C172 stall alpha,
   // warn a couple of degrees early as the real vane-operated horn does.
+  /*
+    INSTRUMENT failures, applied last.
+
+    These break the SENSING side, not the flying side: the aeroplane performs
+    exactly as it did a moment ago and the pilot is simply told something
+    untrue. Applying them to the telemetry rather than to the physics is what
+    keeps that distinction honest.
+
+    The autopilot and the instructor read these same values, which is correct
+    — they are fed by the same pitot-static system a pilot reads, so a static
+    blockage should fool a coupled altitude hold exactly as it fools the
+    pilot.
+  */
+  const liveIas = buf[T.IAS] / KT_PER_MS;
+  const liveAlt = buf[T.ALT_MSL] / FT_PER_M;
+  if (!failures.is('pitotBlocked')) frozenInstruments.iasKt = liveIas;
+  if (!failures.is('staticBlocked')) frozenInstruments.altFt = liveAlt;
+
+  if (failures.is('pitotBlocked') || failures.is('staticBlocked')) {
+    const shown = applyFailuresToInstruments(
+      {
+        iasKt: liveIas,
+        altFt: liveAlt,
+        // Telemetry stores m/s; the gating works in fpm, as the VSI is read.
+        // Converting both ways is not ceremony: a static blockage drives this
+        // to zero, where the units happen not to matter, and a later failure
+        // that froze a NON-zero rate would have been silently wrong.
+        vsFpm: (buf[T.VERTICAL_SPEED] / FT_PER_M) * 60,
+      },
+      frozenInstruments,
+      failures,
+    );
+    buf[T.IAS] = shown.iasKt * KT_PER_MS;
+    buf[T.ALT_MSL] = shown.altFt * FT_PER_M;
+    buf[T.VERTICAL_SPEED] = (shown.vsFpm / 60) * FT_PER_M;
+  }
+
   buf[T.STALL_WARN] = buf[T.ALPHA] > 0.227 && buf[T.ON_GROUND] === 0 ? 1 : 0;
 
   return buf;
@@ -350,7 +442,7 @@ function tick() {
   let steps = 0;
   while (accumulator >= STEP_MS) {
     // Systems first: they decide what JSBSim is allowed to see this step.
-    systemsState = systems.step(controls, P('propulsion/engine[0]/engine-rpm'), DT);
+    systemsState = systems.step(electricalCommands(), P('propulsion/engine[0]/engine-rpm'), DT);
     applyControls();
     sdk.run();
     accumulator -= STEP_MS;
@@ -422,6 +514,20 @@ self.onmessage = async ({ data }) => {
       case 'controls':
         Object.assign(controls, data.payload);
         break;
+
+      /*
+        Failure injection. `payload` is a map of failure key -> boolean; any
+        key the model does not recognise is rejected and reported back rather
+        than stored, so a typo in a scenario cannot arm a failure that is
+        shown in the UI and gated by nothing.
+      */
+      case 'failures': {
+        const rejected = data.payload?.clearAll
+          ? (failures.clearAll(), [])
+          : failures.apply(data.payload ?? {});
+        post('failures', { active: failures.snapshot(), rejected });
+        break;
+      }
 
       // Environmental conditions from the weather engine. Atmospheric inputs
       // only — see applyEnvironment() for the constraints this obeys.

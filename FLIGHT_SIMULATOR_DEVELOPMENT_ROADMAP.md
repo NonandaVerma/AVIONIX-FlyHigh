@@ -1,6 +1,7 @@
 # Flight Simulator — Development Roadmap
 
-**Created:** 2026-12-23
+**Created:** 2026-12-23 · **Last updated:** 2026-12-28 (synced to commit `22f2abf`)
+**Status:** Phases **1, 2 and 3 are DELIVERED**. Their sections are kept below as the record of what was planned, each marked with what actually shipped and where it differed.
 **Basis:** [`FLIGHT_SIMULATOR_MASTER_AUDIT.md`](./FLIGHT_SIMULATOR_MASTER_AUDIT.md)
 **Tracking sheet:** [`FLIGHT_SIMULATOR_MASTER_TRACKER.md`](./FLIGHT_SIMULATOR_MASTER_TRACKER.md)
 **Relationship to the existing [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md):** that document plans the simulation phases (Phase F, autopilot, IFR). This one re-orders the same work against the mentor's three levels and adds the hardware track, which the older roadmap does not cover.
@@ -18,7 +19,11 @@
 
 # Track 1 — Work we can do immediately, with no hardware purchase
 
-## Phase 1 — Close out the virtual hardware track (Tier 3)
+## Phase 1 — Close out the virtual hardware track (Tier 3) — ✅ **DELIVERED** (`22f2abf`)
+
+> **Shipped:** Tier-3 chips in both `HardwarePanel.jsx` and `HardwareSetupCard.jsx` from a shared `hardwareDiscretes.js`; 17 stub-client transport tests; a **full circuit flown over the live broker** (`fly-circuit-velxio.mjs`, 25/25). Hardware unit tests went `43 → 84`.
+> **Differed from plan:** task 2 (rotate and scrub `admin@123`) was **not done, by explicit decision** — the credential is kept deliberately and is recorded as accepted in `H1`. Do not re-raise it.
+> **Learned:** the board publishes at a measured **10 Hz**, not the `~28 Hz` `delay(35)` implies.
 
 * **Objective.** Finish and prove the ESP32 Tier-3 integration that is currently half-landed in the working tree.
 * **Tasks.**
@@ -33,7 +38,11 @@
 * **Priority.** Highest — it is unfinished work already in progress.
 * **Verification.** `npm run test:hardware` (`43/43` passing today; expect >43 with the new transport tests), `npm run test:hardware:control`, plus a written live-flight log with screenshots in `docs/implementation/virtual-hardware-emulation.md`.
 
-## Phase 2 — Gamepad input adapter and calibration layer
+## Phase 2 — Gamepad input adapter and calibration layer — ✅ **DELIVERED IN PART** (`22f2abf`)
+
+> **Shipped:** `gamepadAdapter.js` with rAF polling, multi-device merging, `gamepaddisconnected` safety and re-plug re-arming; mapper constants made per-device (`owner`, `axisDeadzone`, `deviceLabel`); 21 unit + 18 browser checks against a synthetic `Gamepad`.
+> **Deliberately NOT shipped:** tasks 3 and 5 — the calibration capture, expo curve, button-mapping UI and `GamepadPanel`. These cannot be designed correctly without a device to design them against, and a screen built around a guess would be rewritten the moment real hardware arrived. `DEFAULT_BINDING` is plain data, so adding them later is configuration rather than redesign. Tracked as `H2`–`H4`.
+> **Also found:** abrupt device loss used to release the ownership claim while leaving the control surface hard over. Now it centres the surfaces it held.
 
 * **Objective.** Make the simulator able to read **any** USB joystick, yoke, quadrant or pedal set the moment one is plugged in — before buying one.
 * **Tasks.**
@@ -48,7 +57,11 @@
 * **Priority.** Highest value-per-effort in the whole roadmap.
 * **Verification.** Unit tests for calibration maths and mapping (no browser needed); a browser test mirroring `verify-hardware-control-path.mjs` that injects synthetic `Gamepad` objects and asserts JSBSim surface positions; then a real device when one is available.
 
-## Phase 3 — Autopilot and flight-director coupling
+## Phase 3 — Autopilot and flight-director coupling — ✅ **DELIVERED** (`22f2abf`)
+
+> **Shipped:** `autopilot.js` + `AutopilotPanel.jsx`. `ROL`/`HDG`/`NAV` and `ALT`/`VS`/`PIT`, 25° bank and 700 fpm servo limits, envelope and data drop-out, mode annunciator. 36 unit tests (most of which *fly* a synthetic aeroplane and assert the whole trajectory) plus 29/29 in flight. The Velxio rotary knob steers the aeroplane hands-off with `HDG` engaged.
+> **Differed from plan:** `PidController.js` was **not** reused. The autopilot needs cascaded attitude loops with outer bank and vertical-speed limits — reusing a single-loop PID would have meant driving a surface straight from heading error, which is the shape that produces wing-overs on a large heading change.
+> **Cost a production incident:** the live `NAV` wiring passed `{lat, lon}` in radians to a function expecting `{latDeg, lonDeg}` in degrees. The resulting NaN reached JSBSim and destroyed the flight model mid-flight. Guarded at three levels now; see `R-09`.
 
 * **Objective.** Deliver the Level 2 "navigation and autopilot" requirement and the Level 2/3 autopilot panel in software.
 * **Tasks.** A KAP140-class two-axis autopilot: HDG (to `avionics.headingBug`), NAV (to the active Direct-To / flight-plan leg), ALT hold (to `avionics.altitudeBug`) and VS. It must command through `aircraftControls` while **claiming the axes through `axisOwnership`**, so that any pilot input — keyboard, cockpit, gamepad, MQTT — takes the axis back immediately. Reuse the PID work already proven in `scripts/flight-test/controller/PidController.js` rather than inventing a second controller.
@@ -107,7 +120,7 @@
 
 # Track 2 — Work that requires buying hardware
 
-None of this should start before Phase 2 is finished; with the adapter in place each item becomes configuration rather than development.
+Phase 2's adapter is now in place, so each item below is configuration and verification rather than development — with the exception of the calibration UI, which is deliberately deferred until there is a device to calibrate (`H2`–`H4`).
 
 | Item | Unlocks | Prerequisite | Expected work after purchase |
 |---|---|---|---|
@@ -139,8 +152,12 @@ None of this should start before Phase 2 is finished; with the adapter in place 
 
 ## Recommended immediate sequence
 
-1. **Phase 1** — finish and commit Tier 3; rotate the leaked broker password today.
-2. **Phase 2** — the Gamepad adapter. This is the highest-leverage change available and costs nothing.
-3. **Phase 4** then **Phase 3** — failures first (cheaper, more training value per hour), then the autopilot.
-4. **Phase 7** — fix the climb deficit and refresh the performance evidence.
-5. Reassess against [`FLIGHT_SIMULATOR_MASTER_TRACKER.md`](./FLIGHT_SIMULATOR_MASTER_TRACKER.md) before starting Phases 5, 6 or 8.
+*Phases 1, 2 and 3 are delivered. Revised 2026-12-28:*
+
+1. **Fly the autopilot by hand.** It has only ever been flown by its own tests. Half an hour, and it will surface feel problems no assertion catches — the same argument that preceded the live circuit, which found four real defects.
+2. ~~Re-measure climb performance~~ — **DONE 2026-12-28. The deficit is CONFIRMED:** `498.0 fpm` at `2,485.96 lb`, Vy `80.1 kt`, reproducing the original figure exactly against a POH `730 fpm`. The doubt raised from a live circuit trace was wrong and has been withdrawn (short averaging window vs the phugoid period). **Fixing it means editing `engIO360C.xml` — Phase 7, and it needs explicit approval.**
+3. **`D2` — the altimeter.** The standby and 2D altimeters ignore the Kollsman setting while the PFD honours it, so the instruments actively disagree. Cheap, and it undermines any training scenario built on top of it.
+4. **Phase 4 — failures and instructor scenarios.** The best next feature, and the reason is specific: it pairs with the hardware already built. Mag drop, fuel starvation and alternator failure are handled with the magnetos, fuel selector and master switch — exactly the Tier-3 switches on the Velxio panel. It turns that panel from something that works into something you need.
+   **Build the failure channel as explicit injected state, not as unusual values written into JSBSim properties.** A non-finite value reaching the flight model is unrecoverable (`R-09`), and a failures system is by definition in the business of making things go wrong.
+5. **Phase 5 — radio navigation**, which the autopilot `NAV` channel is now ready to couple to.
+6. Reassess against [`FLIGHT_SIMULATOR_MASTER_TRACKER.md`](./FLIGHT_SIMULATOR_MASTER_TRACKER.md) before starting Phases 6 or 8.

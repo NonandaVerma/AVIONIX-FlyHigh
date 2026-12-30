@@ -109,8 +109,41 @@ export const ENVELOPE_PITCH_DEG = 30;
 /** Below this height the servos refuse to engage. */
 export const MIN_ENGAGE_AGL_FT = 50;
 
+/**
+ * Indicated airspeed below which the pitch channel stops asking for more.
+ *
+ * ── WHY THIS EXISTS: FOUND IN FLIGHT, NOT IN A TEST ──
+ * Observed on 2026-12-28 in the initial climb out of KHAF. `ALT` had captured
+ * 330 ft on engagement, the aeroplane was just below it, and the servos were
+ * commanding **+6.6 deg nose-up at 61 kt while sinking 417 fpm** — with the
+ * instructor simultaneously flagging "Airspeed Low in Climb".
+ *
+ * That is the region of reversed command: below the minimum-drag speed,
+ * pitching up to hold altitude INCREASES the rate of descent, so an altitude
+ * loop with no airspeed input chases its target by flying ever slower. The
+ * pitch limits do not save it — `MAX_PITCH_DEG` bounds the ATTITUDE, which
+ * says nothing about the speed that attitude produces.
+ *
+ * 65 kt sits above the flaps-up stall (~48 kt) and just above Vx (62 kt), so
+ * the protection engages while there is still margin rather than as a last
+ * resort.
+ */
+export const MIN_IAS_KT = 65;
+
+/**
+ * Speed at which the protection lets go again.
+ *
+ * Hysteresis, not a second threshold. Engaging and clearing at the same
+ * number makes the protection chatter when the aeroplane sits exactly on it:
+ * it lowers the nose, speed ticks to 65.1, it releases, speed falls to 64.9,
+ * it engages — several times a second, with the amber annunciation flickering
+ * and the pilot unable to read it. The gap must be crossed deliberately.
+ */
+export const MIN_IAS_CLEAR_KT = 67;
+
 const DEG = Math.PI / 180;
 const FT = 0.3048;
+const KT = 0.514444;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 /**
@@ -161,9 +194,30 @@ export function createAutopilot({
     lastDisengage: null,
     /** What the servos commanded on the last update, for display and tests. */
     command: { bankDeg: 0, pitchDeg: 0, aileron: 0, elevator: 0 },
+    /** True while underspeed protection is overriding the vertical target. */
+    speedProtected: false,
+    /**
+     * A LIVE message describing a protection that is active right now, or null.
+     *
+     * Deliberately separate from `notices`, because the two have opposite
+     * lifetimes and conflating them produced a real bug: the underspeed
+     * message was written into `notices`, which is only cleared on a mode
+     * change, so it stayed on the panel reading "underspeed - 65 kt" while the
+     * aeroplane was comfortably at 90 kt. A stale safety message is worse than
+     * none; it trains the pilot to ignore the real one.
+     *
+     * `notices` are STICKY — a refused mode selection must stay readable.
+     * This is LIVE — recomputed every update, null the moment the condition
+     * clears. Clearing `notices` on every update instead would wipe a refusal
+     * within one frame, long before anyone could read it.
+     */
+    protectionNotice: null,
     /** Non-fatal things the pilot should know. */
     notices: [],
   };
+
+  /** Was the speed protection active on the previous update? See hysteresis. */
+  let wasSpeedProtected = false;
 
   const listeners = new Set();
   const snapshot = () => ({
@@ -206,6 +260,10 @@ export function createAutopilot({
   function disengage(reason = DISENGAGE.BUTTON) {
     if (!state.engaged) return false;
     state.engaged = false;
+    // A protection that is no longer running must not keep describing itself.
+    state.speedProtected = false;
+    wasSpeedProtected = false;
+    state.protectionNotice = null;
     state.lastDisengage = reason;
     releaseServos();
     emit();
@@ -363,9 +421,54 @@ export function createAutopilot({
     }
 
     const vsErr = vsTarget - t.vsFpm;
-    return clamp(
-      t.pitchDeg + vsErr / 160, MIN_PITCH_DEG, MAX_PITCH_DEG,
+    const demanded = t.pitchDeg + vsErr / 160;
+    return clamp(protectSpeed(t, demanded), MIN_PITCH_DEG, MAX_PITCH_DEG);
+  }
+
+  /**
+   * Underspeed protection — the pitch channel's one veto.
+   *
+   * Airspeed OVERRIDES the altitude and vertical-speed targets. That ordering
+   * is the whole point: a target the aeroplane lacks the performance to reach
+   * is not a target, it is a slow-motion stall, and the loop will pursue it
+   * all the way down because nothing else in the cascade knows how fast it is
+   * going.
+   *
+   * The nose comes down in PROPORTION to the deficit rather than snapping to
+   * a fixed attitude, so a brief 2 kt dip is a nudge and a serious decay is a
+   * firm push. It can only ever lower the nose, never raise it, so it cannot
+   * make the speed worse.
+   *
+   * It deliberately does NOT disengage. Dropping the servos at low speed, low
+   * altitude and high workload hands the pilot an aeroplane that is already
+   * slow and now also unattended — the opposite of help. It protects, says
+   * so, and keeps flying.
+   */
+  function protectSpeed(t, demandedPitchDeg) {
+    // No airspeed, no protection — and no pretending otherwise.
+    if (!Number.isFinite(t.iasKt)) return demandedPitchDeg;
+
+    /*
+      Engage below MIN_IAS_KT, release only above MIN_IAS_CLEAR_KT. While
+      already protecting, the higher bar applies — so the aeroplane has to
+      genuinely recover rather than merely touch the threshold.
+    */
+    const threshold = wasSpeedProtected ? MIN_IAS_CLEAR_KT : MIN_IAS_KT;
+    if (t.iasKt >= threshold) return demandedPitchDeg;
+
+    const deficitKt = MIN_IAS_KT - t.iasKt;
+    /*
+      Clamped to the servo's own nose-down limit. Without it a deep deficit
+      asks for an attitude the servos may not command anyway, and the outer
+      loop would be reasoning about a pitch target that cannot be flown.
+    */
+    const recoveryPitchDeg = Math.max(
+      MIN_PITCH_DEG, t.pitchDeg - deficitKt * 0.5,
     );
+    state.speedProtected = true;
+    state.protectionNotice = `Autopilot underspeed — ${t.iasKt.toFixed(0)} kt, lowering the nose. `
+      + `The vertical target is ignored until speed recovers past ${MIN_IAS_KT} kt.`;
+    return Math.min(demandedPitchDeg, recoveryPitchDeg);
   }
 
   /**
@@ -407,6 +510,10 @@ export function createAutopilot({
       return null;
     }
 
+    // Last frame's protection state, for the release hysteresis below.
+    wasSpeedProtected = state.speedProtected;
+    state.speedProtected = false;
+    state.protectionNotice = null;
     const bankCmd = bankTarget(t);
     const pitchCmd = pitchTarget(t);
 
@@ -492,6 +599,9 @@ export function readAircraftState(current, T) {
     altFt: current[T.ALT_MSL] / FT,
     aglFt: current[T.ALT_AGL] / FT,
     vsFpm: (current[T.VERTICAL_SPEED] / FT) * 60,
+    // INDICATED, not true: the protection threshold is an airframe limit,
+    // and the airframe stalls on indicated speed at any altitude.
+    iasKt: current[T.IAS] / KT,
     rollRateDps: current[T.ROLL_RATE] / DEG,
     pitchRateDps: current[T.PITCH_RATE] / DEG,
     onGround: !!current[T.ON_GROUND],

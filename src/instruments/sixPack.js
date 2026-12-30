@@ -13,6 +13,7 @@
 import { T } from '../simulation/telemetry.js';
 import { msToKt, mToFt, msToFpm, radToDeg, wrap360, clamp } from '../utils/units.js';
 import { drawBezel, drawScale, drawArc, drawNeedle, drawHub, COLOURS } from './dialRenderer.js';
+import { avionics, indicatedAltitudeFt } from './avionicsState.js';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -156,14 +157,63 @@ export const altimeter = {
     });
   },
   drawNeedles(ctx, size, t) {
-    const ft = mToFt(t[T.ALT_MSL]);
+    /*
+      INDICATED altitude, not true — the same conversion the PFD tape uses.
+
+      This instrument read raw `T.ALT_MSL` until 2026-12-28, which meant it
+      was permanently calibrated to 29.92 while the PFD honoured whatever was
+      set in the Kollsman window. Setting a local QNH therefore made the two
+      altimeters in the same cockpit DISAGREE, by 1,000 ft per inch of
+      difference, with nothing on either to explain why.
+
+      That is the one failure mode an altimeter must not have: an instrument
+      that is wrong in a known way is a hazard, but two instruments that
+      silently disagree leave the pilot with no way to tell which to believe.
+    */
+    const ft = indicatedAltitudeFt(mToFt(t[T.ALT_MSL]));
     // 10,000 ft pointer (thin), 1,000 ft (short fat), 100 ft (long)
     drawNeedle(ctx, size, altAngle(ft, 100000), { length: 0.32, width: 0.018, colour: COLOURS.DIM });
     drawNeedle(ctx, size, altAngle(ft, 10000), { length: 0.46, width: 0.045 });
     drawNeedle(ctx, size, altAngle(ft, 1000), { length: 0.74, width: 0.025 });
     drawHub(ctx, size);
+    drawKollsmanWindow(ctx, size);
   },
 };
+
+/**
+ * The Kollsman window — the small subscale showing the pressure setting.
+ *
+ * Drawn in `drawNeedles` rather than `drawFace` because the face is rendered
+ * ONCE and cached; the setting changes whenever the pilot winds the knob.
+ *
+ * It is not decoration. Without it the needles move when `;` / `'` is pressed
+ * and nothing says why, so the pilot cannot tell a correctly-set altimeter
+ * from a mis-set one — which is precisely the confusion the fix above exists
+ * to remove. A real altimeter has never been built without this window.
+ */
+function drawKollsmanWindow(ctx, size) {
+  const r = size / 2;
+  const w = size * 0.235;
+  const h = size * 0.105;
+  const x = r + size * 0.085;
+  const y = r - h / 2;
+
+  ctx.save();
+  ctx.fillStyle = '#05080b';
+  ctx.strokeStyle = COLOURS.RING;
+  ctx.lineWidth = Math.max(1, size * 0.006);
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = COLOURS.MARK;
+  ctx.font = `600 ${size * 0.072}px ui-monospace, Consolas, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(avionics.baroInHg.toFixed(2), x + w / 2, y + h / 2 + size * 0.004);
+  ctx.restore();
+}
 
 // ── Vertical speed indicator ────────────────────────────────────────────────
 const VSI_MAX = 2000;

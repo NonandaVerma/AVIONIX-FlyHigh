@@ -38,6 +38,23 @@ const VERTICAL_HINT = {
   [VERTICAL.PIT]: 'holding pitch attitude',
 };
 
+const VERTICAL_TARGET_LABEL = {
+  [VERTICAL.ALT]: 'Alt hold',
+  [VERTICAL.VS]: 'VS sel',
+  [VERTICAL.PIT]: 'Pitch hold',
+};
+
+/** The target the ACTIVE vertical mode is actually flying to. */
+function verticalTarget(ap) {
+  if (ap.vertical === VERTICAL.VS) {
+    return `${ap.targetVsFpm > 0 ? '+' : ''}${ap.targetVsFpm} fpm`;
+  }
+  if (ap.vertical === VERTICAL.PIT) {
+    return `${ap.targetPitchDeg.toFixed(1)}°`;
+  }
+  return ap.targetAltFt === null ? '—' : `${Math.round(ap.targetAltFt)} ft`;
+}
+
 export function AutopilotPanel() {
   const [ap, setAp] = useState(() => autopilot.snapshot());
   const [open, toggle] = usePanelCollapse('autopilot', true);
@@ -84,10 +101,19 @@ export function AutopilotPanel() {
           {ap.lateral}
         </span>
         <span className="tiny dim">{on ? LATERAL_HINT[ap.lateral] : '—'}</span>
-        <span className={`ap-mode${on ? ' on' : ''}`} data-testid="ap-vertical">
+        <span
+          className={`ap-mode${on ? ' on' : ''}${ap.speedProtected ? ' warn' : ''}`}
+          data-testid="ap-vertical"
+        >
           {ap.vertical}
         </span>
-        <span className="tiny dim">{on ? VERTICAL_HINT[ap.vertical] : '—'}</span>
+        {/* While underspeed protection is active the vertical mode is NOT
+            doing what its name says — it is flying airspeed, not altitude.
+            Saying "holding altitude" there would be a lie at the one moment
+            the pilot most needs the truth. */}
+        <span className={`tiny${ap.speedProtected ? ' bad' : ' dim'}`} data-testid="ap-vertical-hint">
+          {!on ? '—' : (ap.speedProtected ? 'UNDERSPEED — flying airspeed' : VERTICAL_HINT[ap.vertical])}
+        </span>
       </div>
 
       {on && (
@@ -103,14 +129,15 @@ export function AutopilotPanel() {
                 {ap.command.bankDeg.toFixed(0)}°
               </td>
             </tr>
+            {/* The vertical channel's target must name the mode's OWN target.
+                Observed in flight: `PIT` annunciated "Alt hold 330 ft" — a
+                stale altitude the servos were not holding and had no intention
+                of holding. An annunciator that names the wrong target is worse
+                than one that names none, because it reads as confirmation. */}
             <tr>
-              <td className="dim">
-                {ap.vertical === VERTICAL.VS ? 'VS sel' : 'Alt hold'}
-              </td>
+              <td className="dim">{VERTICAL_TARGET_LABEL[ap.vertical]}</td>
               <td className="val" data-testid="ap-vertical-target">
-                {ap.vertical === VERTICAL.VS
-                  ? `${ap.targetVsFpm > 0 ? '+' : ''}${ap.targetVsFpm} fpm`
-                  : (ap.targetAltFt === null ? '—' : `${Math.round(ap.targetAltFt)} ft`)}
+                {verticalTarget(ap)}
               </td>
               <td className="dim">Pitch cmd</td>
               <td className="val" data-testid="ap-pitch-cmd">
@@ -127,6 +154,14 @@ export function AutopilotPanel() {
         <div className="hw-notice" data-testid="ap-why">{WHY[ap.lastDisengage]}</div>
       )}
 
+      {/* LIVE protection message — present only while the protection is
+          actually running, so it can never go stale the way a sticky
+          notice did (it once read "underspeed - 65 kt" at 90 kt). */}
+      {ap.protectionNotice && (
+        <div className="hw-notice" data-testid="ap-protection">{ap.protectionNotice}</div>
+      )}
+
+      {/* STICKY notices — a refused mode selection must stay readable. */}
       {ap.notices?.map((n) => <div key={n} className="hw-notice">{n}</div>)}
     </div>
   );

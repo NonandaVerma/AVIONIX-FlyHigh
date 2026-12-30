@@ -562,7 +562,17 @@ function drawEngineStrip(ctx, x, y, w, h, t) {
   row('VOLTS', volts, 0, 32, [24, 30], volts.toFixed(1) + 'V', volts > 0 && volts < 20);
   // Amps are signed: negative is charging, so the bar is drawn about zero.
   text(ctx, 'AMPS', bx, yy - 3, { size: 8, colour: DIM });
-  text(ctx, (amps < 0 ? '' : '+') + (-amps).toFixed(0), bx + bw, yy - 3,
+  /*
+    Test the sign of what is PRINTED, not of the raw value.
+
+    `T.BUS_AMPS` is internally negative-for-charging, but the display negates
+    it so the readout matches a real C172 centre-zero ammeter: + is charge,
+    - is discharge. Testing `amps` while printing `-amps` got both cases
+    wrong — a discharge of 18 A rendered as `+-18`, and a 12 A charge lost
+    its plus sign entirely.
+  */
+  const shownAmps = -amps;
+  text(ctx, (shownAmps < 0 ? '' : '+') + shownAmps.toFixed(0), bx + bw, yy - 3,
     { size: 8, align: 'right', colour: amps > 30 ? AMBER : INK });
   ctx.fillStyle = '#131922';
   ctx.fillRect(bx, yy, bw, 7);

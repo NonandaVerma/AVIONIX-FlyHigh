@@ -790,3 +790,35 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
            padding: 1px 5px; border-radius: 3px;
            color: var(--dim); background: #10151a; border: 1px solid var(--line); }
 .ap-mode.on { color: #8fd0ff; background: #0d2131; border-color: #1d4a6b; }
+
+/* Underspeed: the vertical mode chip goes amber because the mode is no longer
+   doing what its name says — it is flying airspeed, not altitude. */
+.ap-mode.warn { color: #ffd27f; background: #332508; border-color: #7e5f1d; }
+
+/* ── Failure injection panel ──
+   Deliberately plainer than the other cards. An instructor arming a failure
+   mid-flight should not have to hunt for the switch, and a lit row has to read
+   as "this is broken right now" at a glance, not as a selected tab. */
+.ap-status.fail { color: #ffb0b0; background: #3a1414; border-color: #7e2d2d; }
+
+.fail-group { margin-top: 7px; }
+.fail-group-head { letter-spacing: .08em; text-transform: uppercase; margin-bottom: 3px; }
+
+.fail-row {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  text-align: left; padding: 3px 6px; margin-bottom: 2px;
+  font-size: 11px; background: #10151a; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 3px; cursor: pointer;
+}
+.fail-row:hover { border-color: var(--line-strong); color: var(--text); }
+.fail-row.on { color: #ffd7d7; background: #3a1414; border-color: #7e2d2d; }
+
+.fail-dot {
+  width: 7px; height: 7px; flex: none; border-radius: 50%;
+  background: #2a333c; border: 1px solid var(--line);
+}
+.fail-row.on .fail-dot { background: var(--bad); border-color: #ff9a9a; }
+.fail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fail-effects { margin-top: 7px; border-top: 1px solid var(--line); padding-top: 6px; }
+.fail-effect { color: #f0b37f; line-height: 1.4; margin-bottom: 3px; }

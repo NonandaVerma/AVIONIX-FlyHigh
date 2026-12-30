@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 
 import {
   createAutopilot, headingError, readAircraftState, LATERAL, VERTICAL, DISENGAGE,
-  AUTOPILOT_OWNER, MAX_BANK_DEG, MAX_VS_FPM, ENVELOPE_BANK_DEG, MIN_ENGAGE_AGL_FT,
+  AUTOPILOT_OWNER, MAX_BANK_DEG, MAX_VS_FPM, ENVELOPE_BANK_DEG, MIN_ENGAGE_AGL_FT, MIN_IAS_KT, MIN_PITCH_DEG,
 } from '../../../src/controls/autopilot.js';
 import { axisOwners, claimAxis, releaseAxis } from '../../../src/controls/axisOwnership.js';
 
@@ -41,6 +41,22 @@ function aeroplane(initial = {}) {
     rollRateDps: 0, pitchRateDps: 0, onGround: false,
     lat: 37.5, lon: -122.5,
     tasKt: 100,
+    /*
+      AIRSPEED, added 2026-12-28.
+
+      The original model had none, which is precisely why the suite could not
+      see the underspeed failure found in flight: with no airspeed there is no
+      such thing as flying too slowly, so a loop that pitched up indefinitely
+      looked perfectly healthy.
+
+      Deliberately crude but with the right SIGN and the right equilibrium:
+      nose-up bleeds speed, nose-down regains it, and left alone the aeroplane
+      settles toward `trimKt`. Equilibrium works out at roughly
+      `trimKt - 3.1 x pitchDeg`, so a sustained 10 deg climb attitude costs
+      about 31 kt — the behaviour that matters here.
+    */
+    iasKt: 95,
+    trimKt: 95,
     ...initial,
   };
 
@@ -64,6 +80,10 @@ function aeroplane(initial = {}) {
       s.pitchRateDps += (pitchRateCmd - s.pitchRateDps) * Math.min(1, dt * 4);
       s.pitchDeg += s.pitchRateDps * dt;
       s.pitchDeg = Math.max(-25, Math.min(25, s.pitchDeg));
+
+      // Airspeed: bled by nose-up attitude, recovered toward the trim speed.
+      s.iasKt += (-s.pitchDeg * 0.25 + (s.trimKt - s.iasKt) * 0.08) * dt;
+      s.iasKt = Math.max(20, s.iasKt);
 
       // Pitch attitude drives vertical speed, with lag.
       const vsCmd = s.pitchDeg * 110;                         // fpm per degree
@@ -549,4 +569,213 @@ test('headingError always takes the short way round', () => {
   */
   assert.equal(headingError(180, 0), -180);
   assert.equal(headingError(0, 180), -180);
+});
+
+// ── underspeed protection ───────────────────────────────────────────────────
+/*
+  REGRESSION, found by flying it rather than by testing it.
+
+  Screenshot from the initial climb out of KHAF, 2026-12-28: `ALT` holding
+  330 ft, aeroplane just below it, servos commanding **+6.6 deg nose-up at
+  61 kt while sinking 417 fpm**, instructor flagging "Airspeed Low in Climb".
+
+  Below the minimum-drag speed, pitching up to hold altitude INCREASES the
+  rate of descent, so an altitude loop with no airspeed input chases its
+  target by flying ever slower. `MAX_PITCH_DEG` does not save it: that bounds
+  the ATTITUDE, which says nothing about the speed the attitude produces.
+
+  The old suite could not have caught this — the toy aeroplane had no airspeed
+  at all, so there was no such thing as flying too slowly.
+*/
+
+test('a climb the aeroplane cannot sustain does NOT get flown into the stall', () => {
+  /*
+    `trimKt: 72` is the point. At the cruise trim of 95 kt this aeroplane can
+    sustain the commanded 700 fpm and never gets slow — which is exactly how a
+    weaker version of this test passed against UNPROTECTED code. The real
+    aeroplane was already at 61 kt in the initial climb with flaps out when
+    ALT started pulling; 72 kt reproduces that margin.
+  */
+  const h = harness({ initial: { altFt: 3000, iasKt: 72, trimKt: 72 } });
+  h.ap.engage();
+  h.setAltitudeBug(9000);               // far more climb than it has power for
+  h.ap.setVertical(VERTICAL.ALT);
+  h.fly(180);
+
+  const slowest = Math.min(...h.trace.map((s) => s.iasKt));
+  /*
+    Left unprotected this settles near 58 kt — the attitude limit alone lets
+    the speed go wherever the performance takes it.
+  */
+  assert.ok(slowest > MIN_IAS_KT - 4,
+    `airspeed was protected (slowest ${slowest.toFixed(1)} kt against a ${MIN_IAS_KT} kt floor)`);
+  assert.ok(h.ap.state.engaged, 'and it kept flying rather than dropping the aeroplane');
+});
+
+test('it says so, rather than silently abandoning the altitude target', () => {
+  const h = harness({ initial: { altFt: 3000, iasKt: 58, trimKt: 95 } });
+  h.ap.engage();
+  h.setAltitudeBug(9000);
+  h.ap.setVertical(VERTICAL.ALT);
+  h.ap.update(0.05);
+
+  assert.equal(h.ap.state.speedProtected, true);
+  assert.match(h.ap.state.protectionNotice, /underspeed/i);
+  /*
+    The mode is still annunciated ALT while it is actually flying AIRSPEED.
+    Saying "holding altitude" at that moment would be a lie precisely when the
+    pilot most needs the truth — hence the flag the panel reads.
+  */
+  assert.equal(h.ap.state.vertical, VERTICAL.ALT);
+});
+
+test('protection can only LOWER the nose, never raise it', () => {
+  const h = harness({ initial: { altFt: 3000, pitchDeg: 8, iasKt: 55, trimKt: 95 } });
+  h.ap.engage();
+  h.setAltitudeBug(9000);
+  h.ap.setVertical(VERTICAL.ALT);
+  const cmd = h.ap.update(0.05);
+
+  assert.ok(cmd.pitchDeg < 8,
+    `commanded nose-down from 8 deg (got ${cmd.pitchDeg.toFixed(1)} deg)`);
+});
+
+test('it releases as soon as the speed recovers', () => {
+  const h = harness({ initial: { altFt: 3000, iasKt: 55, trimKt: 95 } });
+  h.ap.engage();
+  h.ap.update(0.05);
+  assert.equal(h.ap.state.speedProtected, true, 'protected while slow');
+
+  h.plane.step(0, {});
+  const fast = harness({ initial: { altFt: 3000, iasKt: 95, trimKt: 95 } });
+  fast.ap.engage();
+  fast.ap.update(0.05);
+  assert.equal(fast.ap.state.speedProtected, false, 'not protected when fast');
+  assert.equal(fast.ap.state.protectionNotice, null, 'and says nothing');
+});
+
+test('VS mode is protected too, not just ALT', () => {
+  const h = harness({ initial: { altFt: 3000, iasKt: 72, trimKt: 72 } });
+  h.ap.engage();
+  h.ap.setVertical(VERTICAL.VS);
+  h.ap.adjustVs(7);                     // 700 fpm up, more than it can sustain
+  h.fly(180);
+
+  const slowest = Math.min(...h.trace.map((s) => s.iasKt));
+  assert.ok(slowest > MIN_IAS_KT - 4,
+    `VS honours the speed floor too (slowest ${slowest.toFixed(1)} kt)`);
+});
+
+test('with no airspeed data it protects nothing and claims nothing', () => {
+  /*
+    A caller that supplies no `iasKt` must not get a silent half-protection
+    built on `undefined`. It gets the unprotected law, and the flag stays
+    false so the panel does not claim a protection that is not running.
+  */
+  const writes = [];
+  const noIas = {
+    headingDeg: 0, bankDeg: 0, pitchDeg: 2, altFt: 3000, aglFt: 3000,
+    vsFpm: 0, rollRateDps: 0, pitchRateDps: 0, onGround: false,
+  };
+  const ap = createAutopilot({ setControls: (p) => writes.push(p), getState: () => noIas });
+  ap.engage();
+  const cmd = ap.update(0.05);
+
+  assert.ok(Number.isFinite(cmd.pitchDeg), 'it still flies');
+  assert.equal(ap.state.speedProtected, false);
+});
+
+test('REGRESSION: the underspeed message clears the moment speed recovers', () => {
+  /*
+    Seen on the panel in flight: "Autopilot underspeed — 65 kt" still showing
+    while the aeroplane was comfortably at 89.7 kt. The message had been
+    written into `notices`, which is only cleared on a mode change, so it
+    simply stayed there — frozen at the value it had when it triggered.
+
+    A stale safety message is worse than no message: it trains the pilot to
+    ignore the real one. Hence two fields with different lifetimes —
+    `protectionNotice` is LIVE and recomputed every update, `notices` are
+    STICKY so a refused mode selection stays readable.
+  */
+  const h = harness({ initial: { altFt: 3000, iasKt: 55, trimKt: 95 } });
+  h.ap.engage();
+  h.ap.update(0.05);
+  assert.match(h.ap.state.protectionNotice, /underspeed/i, 'warns while slow');
+
+  // Speed recovers; nothing else changes — no mode selection, no re-engage.
+  h.plane.step(0, {});
+  for (let i = 0; i < 400; i++) { h.ap.update(0.05); h.plane.step(0.05, h.controls); }
+
+  assert.ok(h.plane.state.iasKt > MIN_IAS_KT, `recovered to ${h.plane.state.iasKt.toFixed(0)} kt`);
+  assert.equal(h.ap.state.protectionNotice, null, 'and the message is GONE, not frozen');
+  assert.equal(h.ap.state.speedProtected, false);
+});
+
+test('a refused mode selection is NOT wiped by the next update tick', () => {
+  /*
+    The other half of the same decision. Clearing every notice on each update
+    would have fixed the stale message and broken this: a refusal would vanish
+    within ~16 ms, long before anyone could read it.
+  */
+  const h = harness({ headingBug: null });
+  h.ap.engage();
+  assert.equal(h.ap.setLateral(LATERAL.HDG), false);
+  assert.match(h.ap.state.notices[0], /needs a heading bug/);
+
+  h.fly(2);
+  assert.match(h.ap.state.notices[0], /needs a heading bug/,
+    'still readable two seconds and ~40 updates later');
+});
+
+test('disengaging drops a protection message it is no longer running', () => {
+  const h = harness({ initial: { altFt: 3000, iasKt: 55, trimKt: 95 } });
+  h.ap.engage();
+  h.ap.update(0.05);
+  assert.ok(h.ap.state.protectionNotice);
+
+  h.ap.disengage();
+  assert.equal(h.ap.state.protectionNotice, null,
+    'the servos are off; they cannot still be protecting anything');
+  assert.equal(h.ap.state.speedProtected, false);
+});
+
+test('the protection does not chatter on the threshold', () => {
+  /*
+    Engaging and clearing at the same number makes it flicker when the
+    aeroplane sits exactly on it: nose down, 65.1 kt, release, 64.9 kt,
+    engage — several times a second, with the annunciation unreadable.
+    Release needs the higher bar.
+  */
+  const h = harness({ initial: { altFt: 3000, iasKt: 64, trimKt: 95 } });
+  h.ap.engage();
+  h.ap.update(0.05);
+  assert.equal(h.ap.state.speedProtected, true, 'engages below 65');
+
+  // 66 kt: above the engage threshold, below the release threshold.
+  const mid = harness({ initial: { altFt: 3000, iasKt: 66, trimKt: 95 } });
+  mid.ap.engage();
+  mid.ap.update(0.05);
+  assert.equal(mid.ap.state.speedProtected, false,
+    'a fresh engagement at 66 kt does not trip it');
+
+  // But once protecting, 66 kt is NOT enough to let go.
+  h.plane.step(0, {});
+  const held = harness({ initial: { altFt: 3000, iasKt: 64, trimKt: 95 } });
+  held.ap.engage();
+  held.ap.update(0.05);
+  held.plane.state.iasKt = 66;
+  const stillSlow = { ...held.plane.state, iasKt: 66 };
+  held.ap.update(0.05, stillSlow);
+  assert.equal(held.ap.state.speedProtected, true,
+    'still protecting at 66 kt — it must reach 67 to release');
+});
+
+test('a deep speed deficit never asks for more nose-down than the servos have', () => {
+  // Without the clamp the outer loop reasons about a pitch target the servos
+  // cannot fly, which makes the commanded and achievable attitudes diverge.
+  const h = harness({ initial: { altFt: 3000, iasKt: 30, pitchDeg: 5, trimKt: 95 } });
+  h.ap.engage();
+  const cmd = h.ap.update(0.05);
+  assert.ok(cmd.pitchDeg >= MIN_PITCH_DEG,
+    `clamped to the servo limit (${cmd.pitchDeg.toFixed(1)} deg vs ${MIN_PITCH_DEG})`);
 });
