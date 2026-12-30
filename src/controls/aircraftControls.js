@@ -31,6 +31,15 @@ import { FLAP_DETENTS } from './keyBindings.js';
 const MIRRORED = new Set([
   'throttle', 'mixture', 'flap', 'parkingBrake', 'brake',
   'elevatorTrim', 'magnetos', 'starter', 'gear',
+  /*
+    Lighting, and the master that gates it.
+
+    The HUD draws a switch per light, and a switch that cannot show its own
+    position is not a switch. `master` joins them because the panel dims a
+    selected light when the bus is dead — the switch really is on and really
+    is doing nothing, and that is the state worth showing.
+  */
+  'master', 'beacon', 'navLights', 'strobe', 'taxiLight', 'landingLight', 'panelLights',
 ]);
 
 /** Read the current commanded value. The FDM channel is the source of truth. */

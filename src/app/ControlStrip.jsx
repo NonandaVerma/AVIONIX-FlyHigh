@@ -20,9 +20,32 @@ const FLAP_DETENTS = [0, 1 / 3, 2 / 3, 1];
 
 import { usePanelCollapse } from './usePanelCollapse.js';
 
+/**
+ * The light switches, in the order a pilot works through them.
+ *
+ * Beacon before start, nav and strobe entering the runway, landing light on
+ * the roll — the sequence is the reason for the order, so the row reads the
+ * way the checklist does.
+ */
+const LIGHT_SWITCHES = [
+  { key: 'beacon', label: 'BCN', title: 'Anti-collision beacon (Y) — on before the engine starts' },
+  { key: 'navLights', label: 'NAV', title: 'Position lights (0) — red port, green starboard, white tail' },
+  { key: 'strobe', label: 'STRB', title: 'Wingtip strobes (\) — on entering a runway' },
+  { key: 'taxiLight', label: 'TAXI', title: 'Taxi light (`) — wide beam ahead of the nosewheel' },
+  { key: 'landingLight', label: 'LAND', title: 'Landing light (/) — narrow beam down the runway' },
+  { key: 'panelLights', label: 'PNL', title: 'Panel and instrument lighting (L)' },
+];
+
 export function ControlStrip({ onStartEngine, onStopEngine }) {
   const [open, toggle] = usePanelCollapse('controls', true);
   const controls = useSimStore((s) => s.controls);
+  /*
+    Is there power behind the switches? Used only to DIM a selected light,
+    never to refuse the click — the authoritative gate is the electrical
+    model, and a UI that second-guessed it would be a second place to be
+    wrong about the same thing.
+  */
+  const busLive = !!controls.master;
   const setControl = useSimStore((s) => s.setControl);
   const engineRunning = useSimStore((s) => s.engineRunning);
   const cameraMode = useSimStore((s) => s.cameraMode);
@@ -122,6 +145,42 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
         ) : (
           <button onClick={onStartEngine}>START</button>
         )}
+      </div>
+
+      {/*
+        ── LIGHTS ──
+        Five exterior switches and the panel dimmer, on the control path like
+        every other switch. They were added with key bindings and no UI at
+        all, which made them effectively invisible — a pilot cannot flip a
+        switch they cannot find, and "press backslash for strobes" is not
+        something anyone guesses.
+
+        Each shows DIMMED when it is selected but the bus is dead, because
+        the switch really is on and really is doing nothing: that is the
+        state a pilot needs to see rather than a button that silently
+        refuses.
+      */}
+      <div className="row lights-row">
+        <span className="dim">Lights</span>
+        <div className="seg lights-seg">
+          {LIGHT_SWITCHES.map(({ key, label, title }) => {
+            const on = key === 'panelLights'
+              ? (controls.panelLights ?? 0) > 0.02
+              : !!controls[key];
+            return (
+              <button
+                key={key}
+                title={title}
+                data-testid={`light-${key}`}
+                data-on={on ? '1' : '0'}
+                className={`${on ? 'on' : ''}${on && !busLive ? ' unpowered' : ''}`}
+                onClick={() => push(key, on ? 0 : 1)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="row">

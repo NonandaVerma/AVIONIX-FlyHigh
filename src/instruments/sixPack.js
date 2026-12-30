@@ -14,6 +14,64 @@ import { T } from '../simulation/telemetry.js';
 import { msToKt, mToFt, msToFpm, radToDeg, wrap360, clamp } from '../utils/units.js';
 import { drawBezel, drawScale, drawArc, drawNeedle, drawHub, COLOURS } from './dialRenderer.js';
 import { avionics, indicatedAltitudeFt } from './avionicsState.js';
+import { PHOSPHOR_TINT } from '../environment/cockpitLighting.js';
+
+/**
+ * How strongly the self-luminous markings are glowing, 0..1.
+ *
+ * Module-level rather than threaded through every `drawNeedles` signature:
+ * each instrument is a plain object with a fixed two-function shape that a
+ * dozen call sites rely on, and widening that contract to carry one lighting
+ * number would touch all of them for no gain. The panel sets it once per
+ * redraw.
+ */
+let phosphorLevel = 0;
+
+/** Called by the panel when the lighting changes. */
+export function setPhosphor(level) {
+  phosphorLevel = Math.min(1, Math.max(0, level || 0));
+}
+
+/**
+ * How strongly the markings are glowing right now.
+ *
+ * Read by `useInstrumentCanvases`, which is shared by the 2D strip AND the 3D
+ * cockpit panel texture — so both dim together from one value. An earlier
+ * attempt held this in a React ref inside `InstrumentPanel`, which the shared
+ * hook could not see at all (and threw), and which would have left the 3D
+ * cockpit brightly lit at midnight even once it did.
+ */
+export const getPhosphor = () => phosphorLevel;
+
+/**
+ * Wrap a draw call so everything it paints also glows.
+ *
+ * Canvas shadows are the right tool here: `shadowColor` + `shadowBlur` with
+ * zero offset puts a halo around every stroke and fill, which is exactly what
+ * phosphorescent paint looks like at night — the MARKINGS emit while the face
+ * behind them stays dark. Dimming the finished image instead would darken the
+ * markings along with everything else, which is how the first version turned
+ * the attitude indicator into a black circle.
+ */
+export function withGlow(ctx, size, draw) {
+  if (phosphorLevel <= 0.01) { draw(); return; }
+  ctx.save();
+  ctx.shadowColor = PHOSPHOR_TINT;
+  /*
+    A TIGHT blur, and one pass.
+
+    The first version used `size * 0.05` and drew twice. On a 160 px dial that
+    is an 8 px halo around every tick and pointer, drawn twice — which does
+    not read as luminous paint, it reads as an out-of-focus instrument. Real
+    phosphorescence glows a fraction of a millimetre; the marking stays
+    crisp and the light sits just outside its edge.
+  */
+  ctx.shadowBlur = size * 0.018 * phosphorLevel;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  draw();
+  ctx.restore();
+}
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;

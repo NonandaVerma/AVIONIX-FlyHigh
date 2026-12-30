@@ -9,6 +9,8 @@
  * All primitives, self-created, nothing to licence.
  */
 import { useMemo } from 'react';
+import { AirportNightLights } from './AirportNightLights.jsx';
+import { AirfieldSigns } from './AirfieldSigns.jsx';
 import * as THREE from 'three';
 
 const CONCRETE = '#6e6f6b';
@@ -56,26 +58,19 @@ function Windsock({ position }) {
 }
 
 /** Runway threshold / edge lighting, laid out along the strip. */
-export function RunwayLights({ length, width }) {
-  const positions = useMemo(() => {
-    const out = [];
-    for (let z = -length / 2; z <= length / 2; z += 60) {
-      out.push([-width / 2 - 1.5, 0.22, z], [width / 2 + 1.5, 0.22, z]);
-    }
-    return out;
-  }, [length, width]);
+/*
+  REMOVED: the legacy `RunwayLights` fixture boxes.
 
-  return (
-    <group>
-      {positions.map((p, i) => (
-        <mesh key={i} position={p}>
-          <boxGeometry args={[0.35, 0.42, 0.35]} />
-          <meshStandardMaterial color="#e8ecef" emissive="#8fb6d8" emissiveIntensity={0.35} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
+  They drew pale-blue emissive cubes 35 cm across at every edge-light position
+  — and they were mounted ALONGSIDE the real lighting in `RunwayLightsNight`,
+  so each fixture appeared twice: once as a glowing dot and once as a small
+  box floating beside it. In a night screenshot the boxes dominated, which is
+  what made the lighting look like scattered blocks rather than lights.
+
+  Nothing replaces them. A runway edge fixture is a few inches of squat glass
+  on a frangible base; from a cockpit in daylight it is essentially invisible,
+  and modelling it as a visible object was always the wrong read.
+*/
 
 export function AirportStructures({ runway, realTerrain = false }) {
   const { lengthM, widthM } = runway;
@@ -108,6 +103,20 @@ export function AirportStructures({ runway, realTerrain = false }) {
         <meshStandardMaterial color={CONCRETE} roughness={0.95} />
       </mesh>
 
+      {/*
+        Night lighting for the ramp. Inside this group, so it shares the
+        runway-local frame with the hangars and the apron it lights — the two
+        cannot drift apart because neither converts anything.
+      */}
+      <AirportNightLights taxiwayX={taxiwayX} icao={runway.icao} />
+
+      {/*
+        Signage, in the same runway-local frame. Day and night both: these are
+        internally lit boxes, legible at any hour, and the runway guard lights
+        at the holding positions come up with the rest of the field lighting.
+      */}
+      <AirfieldSigns runway={runway} taxiwayX={taxiwayX} />
+
       {/* Hangars along the apron */}
       <Hangar position={[taxiwayX + 72, 0, -300]} rotation={Math.PI} />
       <Hangar position={[taxiwayX + 72, 0, -255]} rotation={Math.PI} />
@@ -126,7 +135,6 @@ export function AirportStructures({ runway, realTerrain = false }) {
       </group>
 
       <Windsock position={[widthM / 2 + 28, 0, -lengthM * 0.3]} />
-      <RunwayLights length={lengthM} width={widthM} />
 
       {/* Mown grass strip either side of the runway.
           Drawn ONLY with the procedural terrain: over real aerial imagery it

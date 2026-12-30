@@ -49,6 +49,19 @@ const LOAD_AMPS = {
   base: 4, // instruments, fuel pumps, annunciators
   avionics: 10, // G1000 PFD + MFD
   starter: 90, // cranking draws heavily
+
+  /*
+    Exterior lighting. Real draws for a C172S, and they are not trivial: the
+    landing light alone is comparable to the whole avionics stack, which is
+    why leaving it on with the alternator failed is a genuine way to flatten
+    a battery before you reach the ground.
+  */
+  beacon: 1.5,
+  navLights: 3,
+  strobe: 2.5,
+  taxiLight: 6,
+  landingLight: 9,
+  panelLights: 2,
 };
 
 export function createElectricalFuelSystem() {
@@ -82,6 +95,19 @@ export function createElectricalFuelSystem() {
       if (master) loadAmps += LOAD_AMPS.base;
       if (avionicsPowered) loadAmps += LOAD_AMPS.avionics;
       if (cranking) loadAmps += LOAD_AMPS.starter;
+
+      /*
+        Lighting loads, each only while actually switched on and powered.
+        Summed here rather than estimated, so the ammeter tells the truth
+        about what the pilot has turned on — and so a night flight with the
+        landing light left on really does run the battery down faster.
+      */
+      if (master) {
+        for (const key of ['beacon', 'navLights', 'strobe', 'taxiLight', 'landingLight']) {
+          if (controls[key]) loadAmps += LOAD_AMPS[key];
+        }
+        loadAmps += LOAD_AMPS.panelLights * Math.min(1, Math.max(0, controls.panelLights ?? 0));
+      }
 
       // Net current: the alternator carries the load and charges the battery;
       // otherwise the battery carries it alone.

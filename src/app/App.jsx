@@ -37,6 +37,7 @@ import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 import { HardwarePanel } from './HardwarePanel.jsx';
 import { AutopilotPanel } from './AutopilotPanel.jsx';
 import { FailuresPanel } from './FailuresPanel.jsx';
+import { TimeBar } from './TimeBar.jsx';
 import { navigation } from '../navigation/navigationState.js';
 
 // Phase D: Selected airport record drives origin, terrain frame, endpoint-anchored
@@ -366,6 +367,10 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
               Change airport
             </button>
           </header>
+
+          {/* Local time and sun state. Bottom-RIGHT, mirroring the titlebar —
+              it answers "why is it dark", which the lighting alone cannot. */}
+          <TimeBar />
 
           {cameraMode === 'cockpit' && !instructorGuidance && <CockpitHints />}
           {instructorGuidance && <InstructorBanner guidance={instructorGuidance} />}

@@ -194,6 +194,31 @@ export const CONTROL_DEFAULTS = {
   alternator: 1, // 0/1 — left ON, as it is in a real cockpit between flights
   avionics: 0, // 0/1
   fuelSelector: 3, // 0 OFF, 1 LEFT, 2 RIGHT, 3 BOTH
+
+  /*
+    Panel and instrument flood lighting, 0..1.
+
+    Carried here rather than in UI state because it is a COCKPIT CONTROL: it
+    belongs on the single write path with every other switch, it must be
+    gated by the electrical bus like every other load, and a checklist step
+    has to be able to verify it. JSBSim is never told about it — it models no
+    lighting — which is exactly the same arrangement as `master` and
+    `avionics` above.
+  */
+  panelLights: 0,
+
+  /*
+    ── EXTERIOR LIGHTING ──
+    Every one is an electrical load gated by the bus, which is why they live
+    on the control path rather than in UI state. JSBSim is told about none of
+    them — it models no lighting — the same arrangement as `master` and
+    `panelLights` above.
+  */
+  beacon: 0,        // red rotating beacon. On whenever the engine runs.
+  navLights: 0,     // port red, starboard green, tail white. Position lights.
+  strobe: 0,        // white wingtip strobes. On entering a runway.
+  taxiLight: 0,     // wide, low beam for taxiing.
+  landingLight: 0,  // narrow, bright beam for take-off and landing.
 };
 
 /**

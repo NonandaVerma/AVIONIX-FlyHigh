@@ -33,14 +33,31 @@ export function isDevDirectBoot() {
   return new URLSearchParams(window.location.search).get('direct') === '1';
 }
 
+/**
+ * Which airport a direct boot lands at: `?direct=1&airport=OMDB`.
+ *
+ * Added so verification scripts can shoot a field other than the default
+ * without driving the selection screen. It falls back to the default rather
+ * than failing on an unknown ident — a typo in a test URL should produce the
+ * usual airport, not a blank simulator that looks like a different bug.
+ */
+function directBootIcao() {
+  if (typeof window === 'undefined') return DEFAULT_AIRPORT.icao;
+  const want = new URLSearchParams(window.location.search).get('airport');
+  if (!want) return DEFAULT_AIRPORT.icao;
+  const icao = want.toUpperCase();
+  return getAirport(icao) ? icao : DEFAULT_AIRPORT.icao;
+}
+
 const initialDirect = isDevDirectBoot();
+const initialIcao = initialDirect ? directBootIcao() : null;
 
 export const useSimStore = create((set, get) => ({
   // Pre-flight & mid-session airport lifecycle (Phase C / Phase G switching)
   // Stores only the stable ICAO identifier; full record is always resolved via
   // `getAirport()` so no duplicate airport object lives in React state.
-  selectedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
-  confirmedAirportIcao: initialDirect ? DEFAULT_AIRPORT.icao : null,
+  selectedAirportIcao: initialIcao,
+  confirmedAirportIcao: initialIcao,
   hasEnteredSimulator: initialDirect,
   selectionOpen: !initialDirect,
   loadGeneration: initialDirect ? 1 : 0,

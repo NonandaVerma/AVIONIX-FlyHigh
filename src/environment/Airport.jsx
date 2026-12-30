@@ -9,10 +9,12 @@
 import { useMemo, Suspense } from 'react';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
 import { computeRunwaysGeometry } from './runwayGeometry.js';
+import { RunwayLightsNight } from './RunwayLightsNight.jsx';
+import { getSpawnConfig } from './spawnConfig.js';
 import { Terrain, DistantHaze } from './Terrain.jsx';
 import { RealTerrain } from './RealTerrain.jsx';
 import { useSimStore } from '../store/useSimStore.js';
-import { AirportStructures, RunwayLights } from './AirportStructures.jsx';
+import { AirportStructures } from './AirportStructures.jsx';
 import { WeatherVisuals } from '../weather/WeatherVisuals.jsx';
 
 const ASPHALT = '#2e3134';
@@ -74,6 +76,17 @@ export function Airport({
   onTerrainReady,
 }) {
   const useRealTerrain = useSimStore((s) => s.useRealTerrain);
+  /*
+    Which threshold the pilot is pointing at, so green and red land on the
+    right ends and the amber caution zone is at the far end of the runway IN
+    USE. Taken from the spawn configuration rather than assumed, because a
+    field whose spawn moves to the other end would otherwise show every
+    directional light backwards.
+  */
+  const activeEnd = useMemo(
+    () => getSpawnConfig(airport)?.referenceEnd ?? 'le',
+    [airport],
+  );
   const resolvedOrigin = useMemo(() => origin ?? originFor(airport), [airport, origin]);
   const runwayGeoms = useMemo(
     () => computeRunwaysGeometry(airport, resolvedOrigin),
@@ -81,8 +94,20 @@ export function Airport({
   );
   const primaryGeom = runwayGeoms.find((g) => g.isPrimary) ?? runwayGeoms[0];
   const primaryMetrics = useMemo(
-    () => ({ lengthM: primaryGeom.lengthM, widthM: primaryGeom.widthM }),
-    [primaryGeom.lengthM, primaryGeom.widthM],
+    () => ({
+      lengthM: primaryGeom.lengthM,
+      widthM: primaryGeom.widthM,
+      /*
+        The designator is needed by the holding-position signs, which name the
+        runway they guard. Without it they render an empty red panel — a sign
+        that still looks like a sign and says nothing, which is worse than no
+        sign at all.
+      */
+      designator: primaryGeom.designator,
+      // Which field, for the horizon glow — it differs enormously by place.
+      icao: primaryGeom.icao,
+    }),
+    [primaryGeom.lengthM, primaryGeom.widthM, primaryGeom.designator, primaryGeom.icao],
   );
 
   return (
@@ -150,12 +175,27 @@ export function Airport({
             leOffsetM={g.leExtensionM}
             heOffsetM={g.heExtensionM}
           />
-          {g === primaryGeom ? (
+          {g === primaryGeom && (
             <AirportStructures runway={primaryMetrics} realTerrain={useRealTerrain} />
-          ) : (
-            <RunwayLights length={g.lengthM} width={g.widthM} />
           )}
         </group>
+      ))}
+
+      {/*
+        Runway lighting, OUTSIDE the per-runway group on purpose.
+
+        Those groups carry the runway's position and rotation, but the light
+        layout is already computed in absolute scene ENU from the same
+        geometry — rendering it inside would apply the transform twice and put
+        the lights somewhere over the next county.
+      */}
+      {runwayGeoms.map((g) => (
+        <RunwayLightsNight
+          key={`lights-${g.designator}`}
+          geometry={g}
+          origin={resolvedOrigin}
+          activeEnd={activeEnd}
+        />
       ))}
     </group>
   );

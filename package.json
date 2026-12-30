@@ -14,6 +14,7 @@
     "test:flight:full": "node scripts/flight-test/run-autonomous-flight.mjs --mode=full",
     "test:airport": "node --test \"scripts/airport-test/unit/*.test.mjs\"",
     "test:instruments": "node --test \"scripts/instrument-test/unit/*.test.mjs\"",
+    "test:environment": "node --test \"scripts/environment-test/unit/*.test.mjs\"",
     "test:failures": "node --test \"scripts/failure-test/unit/*.test.mjs\"",
     "test:failures:live": "node scripts/failure-test/verify-failures-live.mjs",
     "test:hardware": "node --test \"scripts/hardware-test/unit/*.test.mjs\"",

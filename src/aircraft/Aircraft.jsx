@@ -21,6 +21,7 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
 import { geodeticToEnu } from '../utils/units.js';
 import { KrAircraftModel } from './KrAircraftModel.jsx';
+import { ExteriorLights } from './ExteriorLights.jsx';
 
 /**
  * Shown only while the GLB downloads — now 3.4 MB rather than 33 MB, so this
@@ -64,6 +65,13 @@ export function Aircraft({ origin, onPose, interiorView = false }) {
       <Suspense fallback={<LoadingPlaceholder />}>
         <KrAircraftModel interiorView={interiorView} />
       </Suspense>
+      {/*
+        Inside the aircraft group, so every lamp is positioned in BODY axes
+        and follows the aeroplane with no transform of its own. Mounting them
+        in the scene instead would have meant recomputing five positions from
+        the attitude every frame — five more chances to be subtly wrong.
+      */}
+      <ExteriorLights />
     </group>
   );
 }

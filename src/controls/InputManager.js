@@ -87,6 +87,14 @@ export function createInputManager(actions = {}) {
     togglePause: () => actions.togglePause?.(),
     toggleMaster: () => setControls({ master: getControl('master') ? 0 : 1 }),
     toggleAvionics: () => setControls({ avionics: getControl('avionics') ? 0 : 1 }),
+    // Full or off. A dimmer exists in the model and on the HUD slider; the
+    // key is the thing you reach for when you suddenly cannot read anything.
+    togglePanelLights: () => setControls({ panelLights: getControl('panelLights') > 0.02 ? 0 : 1 }),
+    toggleBeacon: () => setControls({ beacon: getControl('beacon') ? 0 : 1 }),
+    toggleNavLights: () => setControls({ navLights: getControl('navLights') ? 0 : 1 }),
+    toggleStrobe: () => setControls({ strobe: getControl('strobe') ? 0 : 1 }),
+    toggleTaxiLight: () => setControls({ taxiLight: getControl('taxiLight') ? 0 : 1 }),
+    toggleLandingLight: () => setControls({ landingLight: getControl('landingLight') ? 0 : 1 }),
     cycleFuelSelector: () => {
       // BOTH(3) -> LEFT(1) -> RIGHT(2) -> OFF(0) -> BOTH, the order a pilot
       // would actually move the selector through.

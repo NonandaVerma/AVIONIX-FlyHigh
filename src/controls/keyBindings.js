@@ -55,6 +55,22 @@ export const ACTION_KEYS = {
   togglePause: { code: 'Space', label: 'Space', name: 'Pause / resume' },
   toggleMaster: { code: 'KeyM', label: 'M', name: 'Battery master switch' },
   toggleAvionics: { code: 'KeyV', label: 'V', name: 'Avionics master switch' },
+  /*
+    Panel lighting. `L` was free, and it is the letter every other simulator
+    uses for lights — a binding a pilot already knows is worth more than a
+    tidier one they have to learn.
+  */
+  togglePanelLights: { code: 'KeyL', label: 'L', name: 'Panel / instrument lights' },
+  /*
+    Exterior lighting. Grouped on the number row above the radios because
+    they are switches a pilot flips in a block — beacon before start, nav and
+    strobe entering the runway, landing light on the roll.
+  */
+  toggleBeacon: { code: 'KeyY', label: 'Y', name: 'Anti-collision beacon' },
+  toggleNavLights: { code: 'Digit0', label: '0', name: 'Navigation / position lights' },
+  toggleStrobe: { code: 'Backslash', label: '\\', name: 'Wingtip strobes' },
+  toggleTaxiLight: { code: 'Backquote', label: '`', name: 'Taxi light' },
+  toggleLandingLight: { code: 'Slash', label: '/', name: 'Landing light' },
   cycleFuelSelector: { code: 'KeyN', label: 'N', name: 'Fuel selector: BOTH → L → R → OFF' },
   cycleMagnetos: { code: 'KeyO', label: 'O', name: 'Magnetos: OFF → R → L → BOTH' },
   cycleCamera: { code: 'KeyC', label: 'C', name: 'Camera view' },
