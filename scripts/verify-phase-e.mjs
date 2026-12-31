@@ -359,7 +359,7 @@ console.log('\n--- map ranges with a route active ---');
 
 check('No console or page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 
-await p.screenshot({ path: 'docs/implementation/phase-e-cockpit.png' });
+await p.screenshot({ path: 'test-results/phase-e-cockpit.png' });
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

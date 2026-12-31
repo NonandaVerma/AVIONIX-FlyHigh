@@ -5,17 +5,61 @@
 
 ---
 
+## Priority 1A — Unverified Airport Data (added `2026-12-31`)
+
+Every item below is marked in-code with provenance (`CONFIDENCE.ASSUMED` /
+`DISPUTED`). **None is a code defect** — each needs a human with a Chart
+Supplement or AIP. They are listed at Priority 1 because a confidently wrong
+frequency or threshold teaches something false.
+
+| Item | Status | Resolution needs | Where |
+|---|---|---|---|
+| **KHAF displaced threshold** | `DISPUTED` — OurAirports `763/763 ft` vs AirNav `752/762 ft`; **763/763 is in use** | AirNav / FAA Chart Supplement | [`airportLighting.js`](src/environment/airportLighting.js) |
+| KHAF PAPI is a 2-box (P2) | `ASSUMED` | FAA Chart Supplement | [`airportLighting.js`](src/environment/airportLighting.js) |
+| KHAF REIL on runway 30 only | `ASSUMED` | FAA Chart Supplement | [`airportLighting.js`](src/environment/airportLighting.js) |
+| Taxiway lighting at KHAF / KSQL / KPAO | `ASSUMED` | FAA Chart Supplement | [`airportLighting.js`](src/environment/airportLighting.js) |
+| All 6 ATIS / AWOS frequencies | `ASSUMED` | Chart Supplement / AIP | [`atisBroadcast.js`](src/environment/atisBroadcast.js) |
+| All tower & ground frequencies | `ASSUMED` | Chart Supplement / AIP | [`atcEngine.js`](src/environment/atcEngine.js) |
+| Displaced-threshold edge colour | Implemented as red-to-approach / white-to-runway | AC 150/5340-30 confirmation | [`runwayLighting.js`](src/environment/runwayLighting.js) |
+| KHAF taxiway names | **Absent from OSM (0 of 29 named)** | Upstream OSM data, or manual naming | [`osmAirportScenery.json`](src/environment/osmAirportScenery.json) |
+
+## Priority 2A — Airport Operations Debt (added `2026-12-31`)
+
+| Item | Impact | Note |
+|---|---|---|
+| ~~ATC transcript has no UI~~ | **RESOLVED `2026-12-31`** | [`AtcPanel.jsx`](src/app/AtcPanel.jsx), inside the merged [`AirfieldPanel.jsx`](src/app/AirfieldPanel.jsx) |
+| ~~`radios.setPowered` misplaced~~ | **RESOLVED `2026-12-31`** | Moved into `SimulationDriver`'s frame loop in [`App.jsx`](src/app/App.jsx) |
+| **HUD is at capacity at 1366x768** | Opening the keyboard card scrolls the right rail and shifts `ControlStrip` from `y=10` to `y=-108`; `verify-ui-layout.mjs` fails 1 of 114 at this viewport only | **Measured:** left rail ends ~31 px short of the viewport and the right rail ends at `y=644`; a collapsed card is 48 px. `.keyboard-panel.open` carries `min-height: 90px` inside a scrollable `.right-rail`, so opening it overflows. Needs a layout decision — trim an existing card, stop the rail repositioning on open, or drop 1366x768 from the contract |
+| Traffic runs on the **primary runway only** | OMDB parallels have no AI | Independent fleets would cross with nothing arbitrating — worse than no traffic |
+| Sign, stop-bar and REL placement is **procedural** | Fixed offsets, not sited at real OSM taxiway/runway intersections | Geometry data exists; siting logic does not |
+| ATC controls **one aircraft** | AI self-separates independently and is not sequenced by the controller | No approach/departure control, no taxi routing by name, no squawk |
+| Scene takes **~60 s** to reach full terrain detail | Reads as lag on load | Not a frame-rate fault — measured flat after convergence. Needs coarse-first streaming |
+| `MeshLambertMaterial` count tracks terrain tiles (≈200) | Each tile needs its own texture, so these cannot be shared | Duplicate **untextured** materials were halved (134 → 67 `MeshStandardMaterial`) for ~4% |
+
+---
+
 ## Priority 1 — Functional & Instrument Correctness Bugs
 
 | # | Issue | Status | Impact | Source Files | Dependencies / JSBSim Impact | Suggested Resolution |
 |---|---|---|---|---|---|---|
-| **D1** | **`BracketLeft` (`[`) / `BracketRight` (`]`) Keybinding Collision** | `KNOWN ISSUE` (Active) | Pressing `[` or `]` simultaneously changes MFD map range AND jerks the cockpit head-look camera yaw left/right (`±1.15 rad`). | [`src/controls/keyBindings.js#L65-L66`](src/controls/keyBindings.js#L65-L66), [`src/camera/CameraRig.jsx#L100-L101`](src/camera/CameraRig.jsx#L100-L101) | None (`src/` only) | Remove `BracketLeft`/`BracketRight` cases from `CameraRig.jsx` (leaving `Numpad4`/`Numpad6` for left/right glances) or remap map zoom keys. |
+| **D1** | **`BracketLeft` (`[`) / `BracketRight` (`]`) Keybinding Collision** | **`FIXED` 2026-12-31** — the bracket aliases are gone from [`CameraRig.jsx`](src/camera/CameraRig.jsx); head-look keeps `Numpad4`/`Numpad6` and the brackets belong to the MFD map alone, which is what the key reference always said they did. Covered by `c172sCalibration.test.mjs` | Pressing `[` or `]` simultaneously changes MFD map range AND jerks the cockpit head-look camera yaw left/right (`±1.15 rad`). | [`src/controls/keyBindings.js#L65-L66`](src/controls/keyBindings.js#L65-L66), [`src/camera/CameraRig.jsx#L100-L101`](src/camera/CameraRig.jsx#L100-L101) | None (`src/` only) | Remove `BracketLeft`/`BracketRight` cases from `CameraRig.jsx` (leaving `Numpad4`/`Numpad6` for left/right glances) or remap map zoom keys. |
 | **D2** | **Standby & 2D Altimeters Ignore Barometric Setting (`baroInHg`)** | **`FIXED` 2026-12-28** — `sixPack.js` `altimeter.drawNeedles()` now calls `indicatedAltitudeFt()`, the same conversion the PFD tape has always used, so the two can no longer disagree. A Kollsman subscale window was added alongside it (see `W6`), because otherwise the needles move with nothing to say why. Covered by `npm run test:instruments` (6 tests), which drive the gauge through a recording canvas context and read the needle ANGLES — verified to fail against the pre-fix code. | Setting Kollsman (`;` / `'`) updates the PFD altitude tape, whereas the 3D standby altimeter and 2D bottom-strip altimeter display raw `T.ALT_MSL` (`29.92` equivalent) — creating dangerous instrument disagreement. | [`src/instruments/sixPack.js#L158-L165`](src/instruments/sixPack.js#L158-L165), [`src/instruments/glassDisplays.js#L121`](src/instruments/glassDisplays.js#L121) | None (`src/` only) | Use `indicatedAltitudeFt(mToFt(t[T.ALT_MSL]))` inside `sixPack.js` `altimeter.drawNeedles()`. |
-| **D3** | **Legacy C172P Calibration in `sixPack.js` ASI & Fuel Gauge** | `KNOWN ISSUE` (Active) | Standby/2D ASI paints C172P V-speeds (`Vs0 33, Vs1 44, Vfe 85, Vno 128, Vne 158`) and `fuelGauge` divides by C172P `90.7 kg` (200 lb) instead of C172S `152.4 kg` (336 lb / 56 gal), pegging Full above ~33 gal. | [`src/instruments/sixPack.js#L21-L36`](src/instruments/sixPack.js#L21-L36), [`src/instruments/sixPack.js#L358`](src/instruments/sixPack.js#L358) | None (`src/` only) | Parameterize `sixPack.js` limits by active aircraft (`c172s` vs `c172p`) or update default constants to C172S POH arcs/capacity. |
-| **D4** | **Control Write-Path Bypasses (`ControlStrip.jsx` & `KrControls.jsx`)** | `KNOWN ISSUE` (Active) | `ControlStrip.jsx` and 3D `KrControls` parking-brake toggle call `setControl` + `simulation.setControls` directly instead of `aircraftControls.js`, bypassing single-owner control invariants. | [`src/app/ControlStrip.jsx#L46-L49`](src/app/ControlStrip.jsx#L46-L49), [`src/cockpit/KrControls.jsx#L213-L217`](src/cockpit/KrControls.jsx#L213-L217), [`src/controls/aircraftControls.js`](src/controls/aircraftControls.js) | None (`src/` only) | Route both call sites through `aircraftControls.setControls()`. |
-| **D5** | **3D `GRABS.ignition` Triggers Automated `runStartSequence()`** | `KNOWN ISSUE` (Active) | Invisible click sphere over the 3D magneto/key switch runs `runStartSequence()` macro instead of engaging starter directly like `KeyI`, bypassing manual electrical/magneto sequencing when clicked in 3D. | [`src/cockpit/KrControls.jsx#L40`](src/cockpit/KrControls.jsx#L40), [`src/cockpit/KrControls.jsx#L222`](src/cockpit/KrControls.jsx#L222) | None (`src/` only) | Split/separate starter hold grab (`KeyI` equivalent) from `KrSwitches` magneto selector, or narrow `GRABS.ignition` hitbox. |
+| **D3** | **Legacy C172P Calibration in `sixPack.js` ASI & Fuel Gauge** | **`FIXED` 2026-12-31** — ASI arcs now carry C172S V-speeds (`Vs0 40, Vs1 48, Vfe 85, Vno 129, Vne 163`, POH-sourced and marked as such). The fuel gauge scales to `FUEL_PER_TANK_LB = 168`, read from `c172s.xml` rather than remembered: it was scaled to the C172P's 200 lb total, so every reading was ~20% high. A test asserts the gauge agrees with the aircraft configuration | Standby/2D ASI paints C172P V-speeds (`Vs0 33, Vs1 44, Vfe 85, Vno 128, Vne 158`) and `fuelGauge` divides by C172P `90.7 kg` (200 lb) instead of C172S `152.4 kg` (336 lb / 56 gal), pegging Full above ~33 gal. | [`src/instruments/sixPack.js#L21-L36`](src/instruments/sixPack.js#L21-L36), [`src/instruments/sixPack.js#L358`](src/instruments/sixPack.js#L358) | None (`src/` only) | Parameterize `sixPack.js` limits by active aircraft (`c172s` vs `c172p`) or update default constants to C172S POH arcs/capacity. |
+| **D4** | **Control Write-Path Bypasses (`ControlStrip.jsx` & `KrControls.jsx`)** | **`FIXED` 2026-12-31** — both now call `aircraftControls.setControl`. They had hand-rolled copies of it (store write + `simulation.setControls`) that would have diverged the moment the real writer gained a step | `ControlStrip.jsx` and 3D `KrControls` parking-brake toggle call `setControl` + `simulation.setControls` directly instead of `aircraftControls.js`, bypassing single-owner control invariants. | [`src/app/ControlStrip.jsx#L46-L49`](src/app/ControlStrip.jsx#L46-L49), [`src/cockpit/KrControls.jsx#L213-L217`](src/cockpit/KrControls.jsx#L213-L217), [`src/controls/aircraftControls.js`](src/controls/aircraftControls.js) | None (`src/` only) | Route both call sites through `aircraftControls.setControls()`. |
+| **D5** | **3D `GRABS.ignition` Triggers Automated `runStartSequence()`** | **`FIXED` 2026-12-31** — the 3D key is a new `HoldGrab`: press to crank, release to stop, released on the window so a pointer leaving the sphere cannot leave the starter turning. A 172 key is spring-loaded out of START and the keyboard (`I`) always modelled that; the 3D key did not. The HUD START button keeps the automated sequence | Invisible click sphere over the 3D magneto/key switch runs `runStartSequence()` macro instead of engaging starter directly like `KeyI`, bypassing manual electrical/magneto sequencing when clicked in 3D. | [`src/cockpit/KrControls.jsx#L40`](src/cockpit/KrControls.jsx#L40), [`src/cockpit/KrControls.jsx#L222`](src/cockpit/KrControls.jsx#L222) | None (`src/` only) | Split/separate starter hold grab (`KeyI` equivalent) from `KrSwitches` magneto selector, or narrow `GRABS.ignition` hitbox. |
 
 ---
+
+## Priority 1B — Hygiene & Responsiveness (added `2026-12-31`)
+
+| Item | Status | Detail |
+|---|---|---|
+| ~~`E4` Dead legacy cockpit branch~~ | **`FIXED` 2026-12-31** | `Cockpit.jsx` **645 → 197 lines**. `const KR_COCKPIT = true` made the whole `{!KR_COCKPIT && …}` tree unreachable; with it went `useDraggable`, `PushPullControl`, `FlapLever`, `ParkingBrake`, `MagnetoSwitch`, `Yoke`, `LiveGauges`, the `CabinInterior` mount and 17 orphaned imports/constants |
+| ~~`E5` Screenshots written into `docs/`~~ | **`FIXED` 2026-12-31** | **25 scripts** redirected to `test-results/` (gitignored). Markdown generators left alone — they correctly still write `docs/implementation/*.md`. Three unreferenced `layout-*.png` leftovers deleted |
+
+| ~~In-flight HUD unusable below ~1280 px~~ | **`FIXED` 2026-12-31** | The rails are gone. Two floating icon docks (~54 px) with one drawer at a time; the drawer takes `calc(100vw - 110px)` on a phone. `verify-ui-layout.mjs` now covers `768x1024` and `390x844` as well, and passes |
+| ~~HUD rail budget tight at `1366x768`~~ | **`FIXED` 2026-12-31** | No longer applicable — nothing is permanently mounted, so there is no budget to exceed. The `.controls` 44% short-viewport cap remains harmless |
+| **Inner panels keep their own show/hide inside a drawer** | `KNOWN LIMITATION` | The drawer is already the disclosure, so the checklist and the audio mixer need a second click. Hiding the inner header was tried and reverted: that header also holds the panel's status pill and the only control that reopens it, so hiding it left both panels permanently collapsed with no way back |
 
 ## Priority 2 — Physics, Systems & Instrumentation Fidelity Debt
 

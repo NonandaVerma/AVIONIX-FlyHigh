@@ -16,5 +16,5 @@ await p.waitForTimeout(2500);
 console.log('status :', (await p.textContent('.pill').catch(()=>'?')).trim());
 console.log('gauges :', await p.locator('.gauge canvas').count());
 console.log('errors :', errs.length ? errs.slice(0,5).join('\n         ') : 'none');
-await p.screenshot({path:'docs/implementation/shot-chase.png'});
+await p.screenshot({path:'test-results/shot-chase.png'});
 await b.close();

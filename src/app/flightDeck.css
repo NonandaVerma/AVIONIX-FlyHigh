@@ -1,0 +1,585 @@
+/*
+  SCREEN 3 — the flight deck.
+
+  The same visual language as the landing screen and the airport picker:
+  frosted cobalt glass, a sky-blue accent, `Play` for text and tabular
+  monospace only where numbers change fast enough to jitter.
+
+  ── WHY A DOCK REPLACED THE RAILS ──
+  Eleven cards in two full-height columns boxed the sky in on three sides,
+  left a letterbox on a laptop, and overflowed below 1280 px. Every card was
+  visible whether or not the pilot cared, so what mattered had no more
+  prominence than what did not.
+
+  Nothing here is open until it is asked for. The default state of the
+  screen is the aeroplane and the world.
+*/
+
+/* ── tokens ─────────────────────────────────────────────────────────────── */
+/*
+  Defined on `.hud`, which is the class the HUD container actually carries.
+  An earlier draft put them on `.hud-root`, a class that does not exist —
+  so every `var(--hud-*)` resolved to nothing, the dock had no background
+  at all, and the drawers only looked dark because of their backdrop blur.
+  A missing custom property fails silently, which is exactly why it survived
+  a screenshot review.
+*/
+.hud {
+  --hud-glass: linear-gradient(155deg, rgba(6, 20, 48, 0.78) 0%, rgba(4, 12, 32, 0.88) 100%);
+  --hud-edge: rgba(56, 189, 248, 0.36);
+  --hud-edge-hot: rgba(125, 211, 252, 0.62);
+  --hud-head: linear-gradient(135deg, rgba(24, 96, 178, 0.54) 0%, rgba(12, 54, 118, 0.68) 100%);
+  --hud-accent: linear-gradient(145deg, #38bdf8 0%, #0ea5e9 52%, #0284c7 100%);
+  --hud-lift: 0 18px 44px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(186, 230, 253, 0.20);
+  --hud-ink: #dbeafe;
+  --hud-ink-dim: #8fa8c4;
+}
+
+/* ── the dock ───────────────────────────────────────────────────────────── */
+.hud-dock {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-edge);
+  background: var(--hud-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--hud-lift);
+  pointer-events: auto;
+}
+
+.hud-dock-left { left: 14px; }
+.hud-dock-right { right: 14px; }
+
+.hud-dock-btn {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  background: rgba(10, 26, 54, 0.72);
+  color: #9ec8ef;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease,
+              border-color 140ms ease, transform 140ms ease;
+}
+
+.hud-dock-btn:hover {
+  color: #ffffff;
+  border-color: var(--hud-edge-hot);
+  background: rgba(20, 54, 104, 0.82);
+  transform: translateY(-1px);
+}
+
+.hud-dock-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+.hud-dock-btn.is-active {
+  background: var(--hud-accent);
+  border-color: rgba(186, 230, 253, 0.7);
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.46), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+}
+
+.hud-dock-icon { width: 19px; height: 19px; }
+
+/*
+  The status dot.
+
+  A closed drawer still has to be able to shout — a dark runway, a dead
+  radio, an injected failure. Without this the dock could only be read by
+  opening it, which would make it a worse rail.
+*/
+.hud-dock-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(4, 12, 32, 0.9);
+}
+.hud-dock-badge.is-red { background: #f4504a; box-shadow: 0 0 8px rgba(244, 80, 74, 0.8); }
+.hud-dock-badge.is-amber { background: #ffb02e; box-shadow: 0 0 8px rgba(255, 176, 46, 0.7); }
+.hud-dock-badge.is-cyan { background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.8); }
+.hud-dock-badge.is-green { background: #3ddc84; box-shadow: 0 0 8px rgba(61, 220, 132, 0.7); }
+
+/* ── tooltips ───────────────────────────────────────────────────────────── */
+/*
+  A sibling element, not `title`. The native tooltip takes a second to
+  appear, cannot be styled, and is suppressed while a pointer is dragging
+  the 3D view — which is most of the time here.
+*/
+.hud-dock-tip {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%) scale(0.96);
+  white-space: nowrap;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-family: 'Play', system-ui, sans-serif;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: #e8f4ff;
+  background: linear-gradient(155deg, rgba(10, 30, 62, 0.95) 0%, rgba(5, 16, 38, 0.97) 100%);
+  border: 1px solid var(--hud-edge);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  /* Above every drawer and the canvas. A clipped tooltip is a broken one. */
+  z-index: 90;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.hud-dock-left .hud-dock-tip { left: calc(100% + 10px); }
+.hud-dock-right .hud-dock-tip { right: calc(100% + 10px); }
+
+.hud-dock-btn:hover .hud-dock-tip,
+.hud-dock-btn:focus-visible .hud-dock-tip {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+/* ── the drawer ─────────────────────────────────────────────────────────── */
+.hud-drawer {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  width: 326px;
+  max-width: calc(100vw - 88px);
+  max-height: min(74vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid var(--hud-edge);
+  background: var(--hud-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(186, 230, 253, 0.22);
+  overflow: hidden;
+  pointer-events: auto;
+  animation: hud-drawer-in 160ms ease-out;
+}
+
+.hud-drawer-left { left: 72px; }
+.hud-drawer-right { right: 72px; }
+
+@keyframes hud-drawer-in {
+  from { opacity: 0; transform: translateY(-50%) scale(0.985); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+
+/* The glazed header bar, flush to the top of the card. */
+.hud-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--hud-head);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.34);
+  box-shadow: inset 0 1px 0 rgba(224, 242, 254, 0.28);
+  flex: none;
+}
+
+.hud-drawer-title-wrap { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+
+.hud-drawer-icon-ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hud-accent);
+  border: 1px solid rgba(186, 230, 253, 0.65);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+  color: #ffffff;
+  flex: none;
+}
+
+.hud-drawer-icon { width: 16px; height: 16px; }
+
+.hud-drawer-title {
+  font-family: 'Oxanium', 'Play', sans-serif;
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-drawer-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(186, 230, 253, 0.3);
+  background: rgba(4, 16, 38, 0.5);
+  color: #cfe6fb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+.hud-drawer-close:hover {
+  background: rgba(244, 80, 74, 0.26);
+  border-color: rgba(248, 150, 146, 0.6);
+  color: #ffffff;
+}
+.hud-drawer-close-icon { width: 13px; height: 13px; }
+
+.hud-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* Generous inner space so the scrollbar thumb never touches the border. */
+  padding: 12px 14px 14px;
+  padding-right: 10px;
+  font-family: 'Play', system-ui, sans-serif;
+  color: var(--hud-ink);
+}
+
+/* ── scrollbars ─────────────────────────────────────────────────────────── */
+.hud-drawer-body { scrollbar-width: thin; scrollbar-color: rgba(116, 173, 232, 0.36) rgba(10, 22, 46, 0.48); }
+.hud-drawer-body::-webkit-scrollbar { width: 6px; }
+.hud-drawer-body::-webkit-scrollbar-track { background: rgba(10, 22, 46, 0.48); border-radius: 999px; }
+.hud-drawer-body::-webkit-scrollbar-thumb { background: rgba(116, 173, 232, 0.36); border-radius: 999px; }
+.hud-drawer-body::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.68); }
+
+/*
+  Panels inside a drawer lose their own card chrome.
+
+  Each of these was written as a free-standing card with a border, a
+  background and a collapse header. Inside a drawer that is a card in a
+  card, and the drawer already carries the title and the close button.
+*/
+.hud-drawer-body .panel {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/*
+  The inner header STAYS.
+
+  An earlier draft hid it, reasoning that the drawer already carries the
+  title — but that header also holds the panel's own show/hide button and
+  its status pill. Hiding it left the checklist and the audio mixer
+  permanently collapsed with no way to open them: the content was gone and
+  the control that would have restored it was gone too.
+
+  It is restyled instead: the title shrinks to a quiet caption under the
+  drawer's own heading, and the controls stay exactly where they were.
+*/
+.hud-drawer-body .panel > .panel-head {
+  padding: 0 0 7px;
+  margin: 0;
+  border: none;
+  background: none;
+  font-family: 'Play', system-ui, sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  color: #7e97b2;
+}
+
+.hud-drawer-body .panel > .panel-head + * { margin-top: 0; }
+
+/* ── numbers ────────────────────────────────────────────────────────────── */
+/*
+  Tabular figures ONLY where the value changes several times a second.
+  Proportional digits make an airspeed readout shuffle sideways as it
+  counts, which reads as instability in the aeroplane rather than in the
+  font.
+*/
+.hud .val,
+.hud .num,
+.hud .kv-val {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── responsive ─────────────────────────────────────────────────────────── */
+
+/* Laptop: tighter dock, narrower drawer, same architecture. */
+@media (max-height: 820px) {
+  .hud-dock { gap: 5px; padding: 7px; }
+  .hud-dock-btn { width: 38px; height: 38px; }
+  .hud-dock-icon { width: 17px; height: 17px; }
+  .hud-drawer { max-height: min(70vh, 520px); }
+}
+
+/*
+  Narrow screens — the case the rails could not do at all.
+
+  The dock stays (it is 54 px wide), and the drawer takes the rest of the
+  width. One drawer at a time is what makes this possible: two would have
+  nowhere to go.
+*/
+@media (max-width: 760px) {
+  .hud-dock { gap: 4px; padding: 6px; }
+  .hud-dock-btn { width: 36px; height: 36px; }
+  .hud-dock-icon { width: 16px; height: 16px; }
+  .hud-dock-left { left: 8px; }
+  .hud-dock-right { right: 8px; }
+
+  .hud-drawer {
+    width: calc(100vw - 110px);
+    max-width: calc(100vw - 110px);
+    max-height: 62vh;
+  }
+  .hud-drawer-left { left: 54px; }
+  .hud-drawer-right { right: 54px; }
+
+  /* The tooltip would run off the edge beside a 36 px button. */
+  .hud-dock-tip { display: none; }
+}
+
+/*
+  Very short viewports: the dock scrolls rather than overflowing.
+
+  Seven buttons at 38 px plus gaps is 300 px, which fits every target
+  viewport — but a phone in landscape is 390 px tall with chrome, and a
+  dock that ran off the screen would hide the instructor and the keyboard.
+*/
+@media (max-height: 560px) {
+  .hud-dock {
+    max-height: calc(100vh - 150px);
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-radius: 22px;
+  }
+  .hud-dock::-webkit-scrollbar { display: none; }
+}
+
+/* ══ BOTTOM STRIP ═══════════════════════════════════════════════════════
+   The titlebar, the time bar and the six-pack bezel, brought into the same
+   glass language as the dock and the drawers. Selectors are scoped under
+   `.hud` so they override the older flat-grey rules without editing
+   them — Screen 1 and Screen 2 own their own files and are untouched.
+*/
+
+.hud .titlebar,
+.hud .timebar {
+  border-radius: 999px;
+  padding: 6px 14px;
+  gap: 11px;
+  border: 1px solid var(--hud-edge);
+  background: var(--hud-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--hud-lift);
+  font-family: 'Play', system-ui, sans-serif;
+  font-size: 11.5px;
+  color: var(--hud-ink);
+}
+
+.hud .titlebar strong {
+  font-family: 'Oxanium', 'Play', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+}
+
+/* Status pills — READY, TERRAIN, VFR — as crisp capsules, not flat chips. */
+.hud .titlebar .pill,
+.hud .timebar .pill {
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  background: rgba(12, 38, 74, 0.6);
+}
+
+.hud .titlebar .change-airport-btn {
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-family: 'Play', sans-serif;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  color: #e4f3ff;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 52, 100, 0.66);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.hud .titlebar .change-airport-btn:hover {
+  background: var(--hud-accent);
+  border-color: rgba(186, 230, 253, 0.7);
+  color: #ffffff;
+}
+
+/* The six-pack bezel. */
+.hud .instruments {
+  border-radius: 16px;
+  padding: 9px 14px 7px;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: linear-gradient(155deg, rgba(6, 20, 48, 0.82) 0%, rgba(4, 12, 32, 0.9) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(186, 230, 253, 0.18);
+}
+
+/*
+  THE DARK-PANEL HINT, LIFTED CLEAR OF THE GAUGES.
+
+  It used to sit at `top: 6px` INSIDE the instrument frame, directly across
+  the attitude indicator — the one gauge a pilot looks at first, covered by
+  a message about the gauges being hard to see. Now it floats above the
+  frame entirely.
+*/
+.hud .panel-dark-hint {
+  top: auto;
+  bottom: calc(100% + 7px);
+  white-space: nowrap;
+  padding: 4px 13px;
+  border-radius: 999px;
+  font-family: 'Play', system-ui, sans-serif;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  color: #ffd79a;
+  background: linear-gradient(155deg, rgba(58, 34, 10, 0.94) 0%, rgba(40, 22, 6, 0.96) 100%);
+  border: 1px solid rgba(255, 176, 46, 0.5);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  /* The parent carries a brightness filter for the unlit panel; without
+     lifting it out, the message saying the panel is dark would be dark. */
+  filter: brightness(1.9) saturate(1.1);
+}
+
+/* ── narrow screens ─────────────────────────────────────────────────────
+   Everything along the bottom has to share one row with a 54 px dock at
+   each end. The rails never had to solve this because they never fitted.
+*/
+@media (max-width: 760px) {
+  .hud .titlebar,
+  .hud .timebar {
+    font-size: 10px;
+    gap: 7px;
+    padding: 5px 10px;
+    max-width: calc(100vw - 128px);
+    /* One line, clipped, rather than a tall wrapped column of single
+       characters — which is what `flex-wrap` produced at 390 px. */
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  /* The field name is the first thing to go; the ICAO and runway stay. */
+  .hud .titlebar .tb-name { display: none; }
+  .hud .titlebar strong { font-size: 10px; }
+
+  .hud .instruments {
+    /* Scaled, not clipped: six gauges keep their layout and shrink
+       together, so the panel still reads as an instrument panel. */
+    transform: scale(0.62);
+    transform-origin: bottom center;
+    padding: 6px 8px 4px;
+  }
+
+  .hud .panel-dark-hint {
+    font-size: 9px;
+    padding: 3px 9px;
+    max-width: calc(100vw - 150px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 460px) {
+  .hud .timebar { max-width: calc(100vw - 210px); }
+  .hud .instruments { transform: scale(0.5); }
+}
+
+/*
+  One line on anything desktop-sized.
+
+  The base rule wraps the titlebar, which was right when it was a small
+  rectangle in a crowded corner. As a 999 px pill, three wrapped lines read
+  as a lozenge rather than a status bar — and there is now room for one
+  line, because the rails that used to crowd it are gone.
+*/
+@media (min-width: 761px) {
+  .hud .titlebar { flex-wrap: nowrap; white-space: nowrap; }
+
+  /*
+    And every child keeps its own width.
+
+    `nowrap` alone let the flex children SHRINK into one another — the
+    READY pill printed on top of "RWY 12/30". The bar is
+    `justify-self: start` in a free column, so it can simply grow to fit
+    its contents instead.
+  */
+  .hud .titlebar > * { flex: 0 0 auto; }
+}
+
+/*
+  THE GRID NO LONGER RESERVES RAIL COLUMNS.
+
+  `.hud` was a three-column grid — rail, viewport, rail — and the equal side
+  columns were what kept the bottom-centre instruments centred on the
+  VIEWPORT rather than on the gap between the rails.
+
+  The rails are gone. The reserved columns were still there, so at 390 px
+  they pushed the time bar 140 px off the right edge and shifted the
+  six-pack 75 px right of centre. The docks float absolutely and need no
+  column of their own.
+*/
+/*
+  `div.hud`, not `.hud`.
+
+  `styles.css` sets the same property on `.hud` at identical specificity, so
+  the winner is decided by bundle order — which depends on which module
+  imported which stylesheet first, and is not something a layout should
+  rest on. One element qualifier settles it deterministically.
+*/
+div.hud { grid-template-columns: 0 1fr 0; }
+
+/*
+  NARROWEST: the bottom row has to hold a titlebar, a scaled six-pack and a
+  time bar between two docks. Something has to give, and it is the labels —
+  never the instruments.
+*/
+@media (max-width: 460px) {
+  .hud .titlebar { max-width: 150px; gap: 5px; padding: 4px 8px; }
+  .hud .titlebar .tb-rwy,
+  .hud .titlebar .terrain-pill { display: none; }
+  .hud .timebar .tb-sunrise { display: none; }
+}
+
+/*
+  PHONE: the status bars move to the TOP.
+
+  At 390 px the bottom row cannot hold a titlebar, a six-pack and a time bar
+  side by side — the time bar printed across the gauges. The instruments are
+  the thing you fly on, so they keep the bottom and the two status bars go
+  up to the empty sky, which has room to spare now the rails are gone.
+*/
+@media (max-width: 460px) {
+  .hud .titlebar,
+  .hud .timebar {
+    grid-row: 1;
+    align-self: start;
+  }
+  .hud .titlebar { margin-left: 46px; }
+  .hud .timebar { margin-right: 46px; }
+}

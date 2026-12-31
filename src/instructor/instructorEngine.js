@@ -29,6 +29,239 @@ import {
 import { navigation } from '../navigation/navigationState.js';
 import { DEFAULT_AIRPORT } from '../environment/airports.js';
 import { buildPatternRoute } from './patternRoute.js';
+import { lightingFor } from '../environment/airportLighting.js';
+import { fieldLighting } from '../environment/fieldLighting.js';
+import { groundAwareness, SURFACE, HOLD } from '../environment/groundAwareness.js';
+import { atcRuntime } from '../environment/atcRuntime.js';
+import { getOsmAirportScenery } from '../environment/osmScenery.js';
+import { PCL_STATE } from '../environment/pclController.js';
+import { weather } from '../weather/weatherRuntime.js';
+import { nightnessNow, LIGHTING_MATTERS_NIGHTNESS } from '../environment/nightness.js';
+import {
+  papiIndication, PAPI_GLIDEPATH_DEG, PAPI_UNIT_SPACING_DEG,
+  PAPI_FROM_THRESHOLD_M, PAPI_TYPE,
+} from '../environment/runwayLighting.js';
+
+/** Feet to metres, for comparing an altitude against a slope in metres. */
+const FT_TO_M = 0.3048;
+
+/**
+ * What the PAPI is showing this pilot, right now.
+ *
+ * ── WHY THE INSTRUCTOR MUST NOT CARRY ITS OWN GLIDEPATH ──
+ * This used to coach a hardcoded 3.2 degree slope while the PAPI beside the
+ * runway was built to 3.0. Those are not interchangeable. A pilot flying the
+ * instructor's advice exactly would have seen three white and one red on a
+ * P4 — "slightly high" — and on KHAF's two-box system, TWO WHITE, which is
+ * simply HIGH. Two authorities in the cockpit, disagreeing, and the student
+ * caught between them.
+ *
+ * So the lights win. They are what the pilot is looking at through the
+ * windscreen, they are what the published approach is built to, and a visual
+ * approach is flown on them. The instructor now reads the same indication the
+ * pilot sees rather than computing a private opinion about it.
+ *
+ * Reconstructed in a local 2-D frame — horizontal range to the PAPI site and
+ * height above it — which is all `papiColour` ever uses. That avoids dragging
+ * the scene's ENU origin into the instructor for a number that is, in the
+ * end, one angle.
+ *
+ * @param {object} route       from `buildPatternRoute`
+ * @param {number} distToThM   horizontal distance to the threshold, metres
+ * @param {number} heightFt    height above field elevation, feet
+ * @returns {{verdict:string, whites:number, reds:number, type:string}|null}
+ */
+/**
+ * Where the aeroplane is on the airport, from the live position.
+ *
+ * Thin wrapper so the engine does not have to carry the taxiway lookup
+ * around. The real work is in `groundAwareness`, which is pure geometry and
+ * unit-tested on its own.
+ */
+function groundNow(s, airport) {
+  if (!airport) return null;
+  const taxiways = getOsmAirportScenery(airport.icao)?.taxiways ?? [];
+  return groundAwareness({
+    latDeg: s.latDeg,
+    lonDeg: s.lonDeg,
+    altAglFt: s.altAglFt,
+    headingDeg: s.headingDeg,
+    groundSpeedKt: s.gsKt,
+  }, airport, taxiways);
+}
+
+/**
+ * Holding-position awareness, while taxiing.
+ *
+ * ── THE ONE GROUND EVENT WORTH INTERRUPTING FOR ──
+ * Runway incursions kill more people on the ground at airports than anything
+ * else, and the entire apparatus of red signs, surface markings and
+ * alternating wig-wag lights exists to prevent exactly this. Those lights
+ * are already drawn at the holding position; this is what makes the
+ * simulator notice the aeroplane has reached them.
+ *
+ * ── IT STATES POSITION, NOT PERMISSION ──
+ * "Approaching the holding position" is a fact about where the aeroplane is.
+ * "Check clearance" is a prompt to think. Neither is a clearance, because
+ * nothing in this simulator issues one, and inventing an authority that does
+ * not exist is worse than saying nothing.
+ */
+function holdShortAdvisory(ground) {
+  if (!ground) return null;
+
+  /*
+    AT A TOWERED FIELD, A CLEARANCE IS THE POINT.
+
+    "Approaching the holding position" is geometry. "You have no clearance
+    to be on that runway" is the thing that matters, and it only exists
+    where somebody is issuing clearances — at Half Moon Bay there is nobody
+    to have been cleared by, so the advisory stays geometric.
+
+    This is the instructor OBSERVING the controller, not becoming one. It
+    reports what the pilot does and does not hold; it never grants
+    anything.
+  */
+  const towered = atcRuntime.towered;
+  const cleared = atcRuntime.atc?.mayEnterRunway ?? false;
+
+  if (towered && ground.hold.state === HOLD.INSIDE && !cleared) {
+    return {
+      calloutId: 'GND_NO_CLEARANCE',
+      headline: `NO CLEARANCE — RWY ${ground.hold.designator}`,
+      keyBadge: 'HOLD B',
+      targetInfo: 'Past the hold line without a clearance — stop',
+      priority: 'urgent',
+      chime: true,
+    };
+  }
+
+  if (towered && ground.hold.state === HOLD.APPROACHING && !cleared) {
+    return {
+      calloutId: 'GND_HOLD_SHORT',
+      headline: `Hold Short — RWY ${ground.hold.designator}`,
+      keyBadge: 'SHIFT+ENTER',
+      targetInfo: `${Math.round(ground.hold.distanceM)} m — no clearance held, call ATC`,
+      priority: 'cue',
+    };
+  }
+
+  if (ground.hold.state === HOLD.INSIDE) {
+    return {
+      calloutId: 'GND_INCURSION',
+      headline: `PAST THE HOLD LINE — RWY ${ground.hold.designator}`,
+      keyBadge: 'HOLD B',
+      targetInfo: 'Inside the holding position — stop and check',
+      priority: 'urgent',
+      chime: true,
+    };
+  }
+
+  if (ground.hold.state === HOLD.APPROACHING) {
+    return {
+      calloutId: 'GND_HOLD_SHORT',
+      headline: `Approaching Hold Short — RWY ${ground.hold.designator}`,
+      keyBadge: 'HOLD B',
+      targetInfo: `${Math.round(ground.hold.distanceM)} m to the hold line · check clearance`,
+      priority: 'cue',
+    };
+  }
+
+  return null;
+}
+
+
+
+
+/** Inside this range a dark runway stops being a reminder and becomes urgent. */
+const DARK_RUNWAY_URGENT_M = 3704;        // 2 nm
+
+/** Warn when this little of the fifteen minutes is left. */
+const PCL_LOW_TIME_SEC = 150;
+
+/**
+ * Coaching about the FIELD's lighting, on approach.
+ *
+ * ── WHY THIS IS NOT OPTIONAL COACHING ──
+ * At a pilot-controlled field the runway lights do not exist until somebody
+ * keys them on. A student descending toward Half Moon Bay at night with the
+ * lights unkeyed is descending toward a black hole, and the thing they most
+ * need to be told is not their airspeed.
+ *
+ * The second case is subtler and catches experienced pilots: the lights time
+ * out after fifteen minutes. A pilot who keyed at ten miles and then flew a
+ * full circuit can lose the runway in the flare, which is the worst possible
+ * moment for it to happen.
+ *
+ * ── STILL NOT A CLEARANCE ──
+ * Everything here is a statement about lamps and a radio. None of it says
+ * whether the pilot may land.
+ */
+function lightingAdvisory(distToThM) {
+  if (nightnessNow() < LIGHTING_MATTERS_NIGHTNESS) return null;
+  if (!fieldLighting.isPilotControlled) return null;
+
+  const status = fieldLighting.status;
+  const freq = fieldLighting.frequencyMHz;
+  const freqText = Number.isFinite(freq) ? freq.toFixed(3) : 'the CTAF';
+
+  if (status.state !== PCL_STATE.ON) {
+    const urgent = distToThM < DARK_RUNWAY_URGENT_M;
+    return {
+      calloutId: 'APP_RWY_DARK',
+      headline: urgent ? 'RUNWAY IS DARK — Key the Mic' : 'Runway Unlit — Key the Mic',
+      keyBadge: 'ENTER ×7',
+      targetInfo: `COM ${freqText} · 3 low / 5 med / 7 high`,
+      priority: urgent ? 'urgent' : 'cue',
+      chime: urgent,
+    };
+  }
+
+  if (status.secondsRemaining > 0 && status.secondsRemaining < PCL_LOW_TIME_SEC) {
+    return {
+      calloutId: 'APP_RWY_TIMEOUT',
+      headline: `Runway Lights Expire in ${Math.ceil(status.secondsRemaining / 60)} min`,
+      keyBadge: 'ENTER ×7',
+      targetInfo: `Re-key COM ${freqText} to reset the timer`,
+      priority: 'cue',
+    };
+  }
+
+  return null;
+}
+
+function papiView(route, distToThM, heightFt) {
+  const icao = route.airport?.icao;
+  const designator = route.runwayDesignator;
+  if (!icao || !designator) return null;
+
+  const spec = lightingFor(icao, designator);
+  const end = route.approachEnd === 'he' ? 'papiHe' : 'papiLe';
+  const type = (end in spec) ? spec[end] : (spec.papi ?? PAPI_TYPE.P4);
+  if (!type) return null;                       // this end has no PAPI
+
+  const count = type === PAPI_TYPE.P2 ? 2 : 4;
+
+  /*
+    The PAPI sits about 1,000 ft DOWN the runway from the threshold, so an
+    aeroplane on approach is further from it than from the threshold — and
+    that extra distance flattens the angle slightly. Ignoring it would bias
+    every reading high.
+  */
+  const groundM = Math.max(1, distToThM + PAPI_FROM_THRESHOLD_M);
+  const eye = { x: -groundM, y: heightFt * FT_TO_M, z: 0 };
+
+  const units = [];
+  for (let i = 0; i < count; i++) {
+    units.push({
+      x: 0,
+      y: 0,
+      z: 0,
+      angleDeg: PAPI_GLIDEPATH_DEG + ((count - 1) / 2 - i) * PAPI_UNIT_SPACING_DEG,
+    });
+  }
+
+  return { ...papiIndication(units, eye), type };
+}
 
 const M_TO_FT = 3.280839895;
 const MS_TO_KT = 1.943844492;
@@ -389,6 +622,17 @@ export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
         };
       }
       if (!taxiStartPos) taxiStartPos = pos;
+
+      /*
+        Before any taxi-technique coaching. Rudder pedal work and taxi speed
+        matter; being about to cross onto a runway matters more, and this is
+        the one ground event worth interrupting everything else for.
+      */
+      {
+        const advisory = holdShortAdvisory(groundNow(s, route.airport));
+        if (advisory) return advisory;
+      }
+
       const dist = distanceMeters(taxiStartPos, pos);
       const hdgErr = headingDiffDeg(rwyHdg, s.headingDeg);
 
@@ -596,6 +840,24 @@ export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
         };
       }
 
+      /*
+        THE FIELD'S LIGHTING, WHILE THERE IS STILL TIME TO DO SOMETHING.
+
+        Placed in the pattern as well as on final, and AFTER the waypoint
+        milestones so it cannot swallow them. A pilot who first learns the
+        runway is dark on short final has left it very late; a real one would
+        have read the field's lighting arrangement during planning and keyed
+        the mic on the downwind.
+
+        This is the simulator's substitute for that briefing — and without it
+        the only way to discover the convention is to be told by a developer,
+        which is not a thing a flight simulator may require.
+      */
+      {
+        const advisory = lightingAdvisory(distanceMeters(pos, route.threshold));
+        if (advisory) return advisory;
+      }
+
       const brg = bearingDeg(pos, wp);
       const hdgErr = headingDiffDeg(brg, s.headingDeg);
       const targetBank = clamp(hdgErr * 0.45, -14, 14);
@@ -679,6 +941,27 @@ export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
       }
 
       const rel = runwayRelativePosition(pos, route.threshold, rwyHdg);
+
+      /*
+        THE LIGHTS, BEFORE THE AIRSPEED.
+
+        Placed after the touchdown and flare transitions and before the speed
+        and glidepath cues. A pilot descending toward an unlit runway at
+        night has a bigger problem than being three knots fast — but once
+        they are in the flare the runway is underneath them, the lighting
+        advice is far too late to act on, and the flare callout must win.
+
+        It must also come AFTER `rel` is declared, which the first version of
+        this did not: `const` is hoisted but not initialised, so reading
+        `rel.alongM` above its declaration threw a ReferenceError and took
+        the whole APPROACH stage down with it. The instructor went silent for
+        the entire approach — the stage where it has the most to say.
+      */
+      {
+        const advisory = lightingAdvisory(Math.max(0, -rel.alongM));
+        if (advisory) return advisory;
+      }
+
       if (c.throttle > 0.52) {
         return {
           calloutId: 'APP_THR_CUT',
@@ -734,7 +1017,65 @@ export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
 
       const distToTh = Math.max(0, -rel.alongM);
       const fieldElevFt = route.fieldElevFt ?? ((route.airport.elevationM ?? 0) * M_TO_FT);
-      const targetAltMsl = fieldElevFt + distToTh * Math.tan((3.2 * Math.PI) / 180);
+      const heightFt = s.altMslFt - fieldElevFt;
+
+      /*
+        THE LIGHTS ARE THE AUTHORITY.
+
+        Where this runway has a PAPI, the instructor reports what the PAPI is
+        actually showing rather than its own idea of a glidepath. Anything
+        else puts two disagreeing voices in the cockpit.
+      */
+      const papi = papiView(route, distToTh, heightFt);
+      if (papi) {
+        const lights = `${papi.whites}W / ${papi.reds}R`;
+        const info = `${lights} · ${Math.round(s.altAglFt)} ft AGL`;
+
+        if (papi.verdict === 'HIGH' || papi.verdict === 'SLIGHTLY HIGH') {
+          return {
+            calloutId: 'APP_HIGH',
+            headline: papi.verdict === 'HIGH'
+              ? `High — PAPI all white (${lights})`
+              : `Slightly High on PAPI (${lights})`,
+            keyBadge: 'TAP ↓',
+            targetInfo: info,
+            priority: 'cue',
+          };
+        }
+        /*
+          The 100 ft AGL floor is kept from the geometric version. Below it
+          the aeroplane is in the flare, the PAPI is no longer the reference,
+          and telling a pilot to climb at fifty feet would be actively wrong.
+        */
+        if ((papi.verdict === 'LOW' || papi.verdict === 'SLIGHTLY LOW') && s.altAglFt > 100) {
+          return {
+            calloutId: 'APP_LOW',
+            headline: papi.verdict === 'LOW'
+              ? `LOW — PAPI all red (${lights})`
+              : `Slightly Low on PAPI (${lights})`,
+            keyBadge: 'TAP ↑',
+            targetInfo: info,
+            priority: 'cue',
+          };
+        }
+        return {
+          calloutId: 'APP_ON_GLIDE',
+          headline: `On PAPI — RWY ${rwyIdent} (${lights})`,
+          keyBadge: '65–72 KT',
+          targetInfo: `${Math.round(s.altAglFt)} ft AGL · ${(distToTh / 1000).toFixed(1)} km`,
+          priority: 'cue',
+        };
+      }
+
+      /*
+        No PAPI at this end — fall back to geometry, at the SAME 3.0 degrees
+        the lights would have used. The old 3.2 figure is gone entirely: a
+        runway without a PAPI is still flown to a standard visual slope, and
+        having two different numbers in one file is how the disagreement
+        started.
+      */
+      const targetAltMsl = fieldElevFt
+        + distToTh * Math.tan((PAPI_GLIDEPATH_DEG * Math.PI) / 180);
       const altErr = s.altMslFt - targetAltMsl;
       if (altErr > 90) {
         return {
@@ -796,6 +1137,31 @@ export function createInstructorEngine(airport = DEFAULT_AIRPORT) {
           chime: true,
         };
       }
+      /*
+        RUNWAY REMAINING, while it can still be acted on.
+
+        Counted toward the end actually being rolled toward, which is what
+        the distance-remaining signs do and why they carry a number for each
+        direction. Below 400 m with real speed on, the question stops being
+        "am I tracking the centreline" and becomes "will I stop in time".
+      */
+      {
+        const ground = groundNow(s, route.airport);
+        if (ground?.surface === SURFACE.RUNWAY && s.gsKt > 25) {
+          const left = ground.runway.distanceRemainingM;
+          if (left < 400) {
+            return {
+              calloutId: 'ROLL_REMAINING',
+              headline: `${Math.round(left)} m Runway Remaining`,
+              keyBadge: 'HOLD B',
+              targetInfo: `RWY ${ground.runway.designator} · GS ${Math.round(s.gsKt)} kt`,
+              priority: left < 200 ? 'urgent' : 'cue',
+              chime: left < 200,
+            };
+          }
+        }
+      }
+
       const hdgErr = headingDiffDeg(rwyHdg, s.headingDeg);
       if (Math.abs(hdgErr) > 4.5) {
         return {

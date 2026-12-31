@@ -47,17 +47,32 @@ try {
   });
 
   await page.goto(server.url, { waitUntil: 'networkidle' });
+  await page.waitForSelector('[data-testid="landing-screen"]');
+  const landingOk = await page.evaluate(() => {
+    const scr = document.querySelector('[data-testid="landing-screen"]');
+    const hdr = document.querySelector('.landing-header');
+    const play = document.querySelector('[data-testid="play-in-browser"]');
+    const hasHeaderPlayNow = hdr && /play now/i.test(hdr.textContent || '');
+    return Boolean(scr && play && !hasHeaderPlayNow && scr.scrollWidth <= scr.clientWidth + 1);
+  });
+  check('landing screen renders first without header Play Now CTA', landingOk);
+  await page.screenshot({ path: 'test-results/landing-desktop.png' });
+  await page.locator('[data-testid="play-in-browser"]').click();
   await page.waitForSelector('[data-testid="airport-selection-screen"]');
 
   const simBefore = await page.evaluate(() => Boolean(window.__sim));
   check('selection screen renders before simulator starts', !simBefore);
 
-  // Light theme & clean card visual checks
+  // Dark futuristic Screen 2 theme, aircraft selector, search & clean card checks
   const themeCheck = await page.evaluate(() => {
     const screen = document.querySelector('.airport-screen');
     const card = document.querySelector('.airport-card');
     const title = document.querySelector('.airport-title');
-    const svgsInCards = document.querySelectorAll('.airport-card svg').length;
+    const logo = document.querySelector('[data-testid="s2-logo-home"] img');
+    const toolsBtn = document.querySelector('[data-testid="hardware-tools-btn"]');
+    const manualBtn = document.querySelector('[data-testid="user-manual-btn"]');
+    const aircraftCard = document.querySelector('[data-testid="aircraft-card-c172s"]');
+    const svgsInThumbs = document.querySelectorAll('.airport-thumb svg').length;
     const overlaysInThumbs = document.querySelectorAll('.airport-thumb > :not(img)').length;
     const imgs = [...document.querySelectorAll('.airport-thumb img')].map((img) => ({
       src: img.getAttribute('src'),
@@ -70,21 +85,66 @@ try {
       screenBg: getComputedStyle(screen).backgroundColor,
       cardBg: getComputedStyle(card).backgroundColor,
       titleColor: getComputedStyle(title).color,
-      svgsInCards,
+      hasLogo: Boolean(logo && logo.complete && logo.naturalWidth > 0),
+      hasToolsBtn: Boolean(toolsBtn),
+      hasManualBtn: Boolean(manualBtn),
+      hasAircraftCard: Boolean(aircraftCard),
+      svgsInThumbs,
       overlaysInThumbs,
       imgs,
     };
   });
 
-  check('light theme applied (#F5F7FA background, #FFFFFF cards, #172B3A text)',
-    themeCheck.screenBg === 'rgb(245, 247, 250)'
-    && themeCheck.cardBg === 'rgb(255, 255, 255)'
-    && themeCheck.titleColor === 'rgb(23, 43, 58)',
-    JSON.stringify({ bg: themeCheck.screenBg, card: themeCheck.cardBg, title: themeCheck.titleColor }));
+  check('Screen 2 applies dark AVIONIX theme, logo, tools & user manual controls',
+    themeCheck.screenBg === 'rgb(3, 10, 24)'
+    && themeCheck.titleColor === 'rgb(248, 250, 252)'
+    && themeCheck.hasLogo
+    && themeCheck.hasToolsBtn
+    && themeCheck.hasManualBtn
+    && themeCheck.hasAircraftCard,
+    JSON.stringify({ bg: themeCheck.screenBg, title: themeCheck.titleColor, logo: themeCheck.hasLogo }));
 
-  check('no SVG runway diagrams or image overlay badges remain in cards',
-    themeCheck.svgsInCards === 0 && themeCheck.overlaysInThumbs === 0,
-    `svgs=${themeCheck.svgsInCards}, overlays=${themeCheck.overlaysInThumbs}`);
+  check('no SVG runway diagrams or image overlay badges remain in thumbnails',
+    themeCheck.svgsInThumbs === 0 && themeCheck.overlaysInThumbs === 0,
+    `svgs=${themeCheck.svgsInThumbs}, overlays=${themeCheck.overlaysInThumbs}`);
+
+  // Tools modal check (2 tabs: Virtual Hardware (Velxio & MQTT) + Physical Hardware (USB), direct broker inputs, gated HUD checkbox)
+  await page.locator('[data-testid="hardware-tools-btn"]').click();
+  await page.waitForSelector('[data-testid="hardware-tools-dialog"]');
+  const toolsCheck = await page.evaluate(() => {
+    const dlg = document.querySelector('[data-testid="hardware-tools-dialog"]');
+    const urlInput = document.querySelector('[data-testid="hardware-field-url"]');
+    const hudToggle = document.querySelector('[data-testid="toggle-hardware-hud-card"]');
+    const closeBtn = document.querySelector('[data-testid="tools-modal-close"]');
+    const tabs = document.querySelectorAll('.tools-tab').length;
+    return {
+      text: dlg?.innerText ?? '',
+      hasDirectInputs: Boolean(urlInput),
+      hudDisabledWhenUnconnected: Boolean(hudToggle?.disabled),
+      hasCloseIcon: Boolean(closeBtn?.querySelector('svg')),
+      tabs,
+    };
+  });
+  check('Tools modal opens with 2 tabs, direct MQTT inputs, close icon & gated HUD checkbox',
+    toolsCheck.tabs === 2
+    && /Virtual Hardware \(Velxio & MQTT\)/.test(toolsCheck.text)
+    && /Physical Hardware \(USB\)/.test(toolsCheck.text)
+    && toolsCheck.hasDirectInputs
+    && toolsCheck.hudDisabledWhenUnconnected
+    && toolsCheck.hasCloseIcon);
+  await page.screenshot({ path: 'test-results/screen2-tools-modal.png' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="hardware-tools-dialog"]', { state: 'detached' });
+
+  // User Manual modal check
+  await page.locator('[data-testid="user-manual-btn"]').click();
+  await page.waitForSelector('[data-testid="user-manual-dialog"]');
+  const manualText = await page.locator('[data-testid="user-manual-dialog"]').innerText();
+  check('User Manual modal opens with Weather/METAR abbreviations & feature sections',
+    /OBS \(Observed\)/.test(manualText) && /Live Weather & METAR Codes/.test(manualText) && /Airport Lighting/.test(manualText));
+  await page.screenshot({ path: 'test-results/screen2-user-manual.png' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="user-manual-dialog"]', { state: 'detached' });
 
   const catalogue = listAirports();
 
@@ -120,6 +180,18 @@ try {
   check('keyboard Enter selects focused airport card',
     (await page.locator('[data-testid="airport-card-KHAF"]').getAttribute('aria-pressed')) === 'true'
     && !(await continueBtn.isDisabled()));
+
+  // Aircraft showcase overlay check (clicking aircraft card opens big 3D viewer & specs)
+  await page.locator('[data-testid="aircraft-card-c172s"]').click();
+  await page.waitForSelector('[data-testid="aircraft-details-dialog"]');
+  await page.waitForSelector('[data-testid="aircraft-showcase-viewer"] canvas');
+  await page.waitForTimeout(350);
+  const acShowcaseText = await page.locator('[data-testid="aircraft-details-dialog"]').innerText();
+  check('Aircraft showcase overlay opens with 3D hangar & specs',
+    /Lycoming IO-360/i.test(acShowcaseText) && /Interactive 3D Hangar/i.test(acShowcaseText));
+  await page.screenshot({ path: 'test-results/screen2-aircraft-showcase.png' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid="aircraft-details-dialog"]', { state: 'detached' });
 
   // Field details modal check on EGHI
   await page.locator('[data-testid="airport-details-EGHI"]').click();
@@ -163,16 +235,28 @@ try {
     khafBoot.selectedIcao === 'KHAF' && /KHAF/.test(khafBoot.title || '') && Number.isFinite(khafBoot.altM) && khafBoot.altM > 15,
     JSON.stringify(khafBoot));
 
+  /*
+    UPDATED FOR THE DOCK (2026-12-31).
+
+    The camera buttons used to sit on a permanently-visible rail; they are
+    now inside the Controls drawer, which opens on demand. And the HUD check
+    looked for `.left-rail` / `.right-rail`, two elements that no longer
+    exist — so it is the DOCKS that must survive airport selection now.
+  */
+  await page.locator('[data-testid="dock-controls"]').click();
+  await page.waitForTimeout(300);
   await page.getByText('cockpit', { exact: true }).click();
   await page.waitForTimeout(800);
-  check('cockpit view and dark HUD theme remain intact after selection',
-    (await page.locator('.left-rail').count()) === 1 && (await page.locator('.right-rail').count()) === 1);
+  check('cockpit view and HUD dock remain intact after selection',
+    (await page.locator('[data-testid="hud-dock-left"]').count()) === 1
+    && (await page.locator('[data-testid="hud-dock-right"]').count()) === 1);
   await page.close();
 
   // ── 2. Confirm EGHI passes EGHI record safely while scene stays at KHAF ──
   const eghiPage = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   eghiPage.on('pageerror', (e) => errors.push(`EGHI_PAGEERROR: ${e.message}`));
   await eghiPage.goto(server.url, { waitUntil: 'networkidle' });
+  await eghiPage.locator('[data-testid="play-in-browser"]').click();
   await eghiPage.waitForSelector('[data-testid="airport-selection-screen"]');
   await eghiPage.locator('[data-testid="airport-card-EGHI"]').click();
   await eghiPage.locator('[data-testid="continue-to-simulator"]').click();
@@ -191,71 +275,67 @@ try {
 
   // ── 3. Responsive Layout & Viewport Screenshots ──
   for (const vp of [
-    { name: 'laptop-1366x768', width: 1366, height: 768, expectedCols: 4 },
-    { name: 'tablet-768x1024', width: 768, height: 1024, expectedCols: 2 },
-    { name: 'mobile-390x844', width: 390, height: 844, expectedCols: 1 },
+    { name: 'laptop-1366x768', width: 1366, height: 768, expectTwoPanel: true },
+    { name: 'tablet-768x1024', width: 768, height: 1024, expectTwoPanel: false },
+    { name: 'mobile-390x844', width: 390, height: 844, expectTwoPanel: false },
   ]) {
     const vpPage = await browser.newPage({ viewport: { width: vp.width, height: vp.height } });
     vpPage.on('pageerror', (e) => errors.push(`${vp.name}: ${e.message}`));
     await vpPage.goto(server.url, { waitUntil: 'networkidle' });
+    await vpPage.waitForSelector('[data-testid="landing-screen"]');
+    const landingOverflow = await vpPage.evaluate(() => {
+      const scr = document.querySelector('[data-testid="landing-screen"]');
+      return scr ? scr.scrollWidth <= scr.clientWidth + 1 : false;
+    });
+    check(`responsive ${vp.name}: landing screen has no horizontal overflow`, landingOverflow);
+    if (vp.name === 'mobile-390x844') {
+      await vpPage.screenshot({ path: 'test-results/landing-mobile.png' });
+    }
+    await vpPage.locator('[data-testid="play-in-browser"]').click();
     await vpPage.waitForSelector('[data-testid="airport-selection-screen"]');
 
-    /*
-      Scroll the whole page before counting images.
-
-      The airport thumbnails use `loading="lazy"`, so one that is below the
-      fold has correctly NOT started loading — and the `brokenImgs` check
-      below counts `naturalWidth === 0` as broken. Measuring without scrolling
-      therefore reported a perfectly healthy image as broken purely because it
-      was off-screen, and the result shifted whenever anything above the grid
-      changed height.
-
-      Scrolling first makes the assertion STRONGER, not weaker: every image
-      must genuinely load at every viewport, rather than only the ones that
-      happened to be visible.
-    */
     await vpPage.evaluate(async () => {
+      const list = document.querySelector('.airport-grid');
+      if (list) list.scrollTop = list.scrollHeight;
       const el = document.querySelector('.airport-screen') ?? document.scrollingElement;
       for (let y = 0; y <= el.scrollHeight; y += 400) {
         el.scrollTop = y;
         await new Promise((r) => setTimeout(r, 60));
       }
+      if (list) list.scrollTop = 0;
       el.scrollTop = 0;
     });
     await vpPage.waitForFunction(
-      () => [...document.querySelectorAll('img')].every((i) => i.complete),
+      () => [...document.querySelectorAll('.airport-thumb img')].every((i) => i.complete),
       null, { timeout: 15000 },
-    ).catch(() => { /* fall through: the assertion below reports it properly */ });
+    ).catch(() => {});
 
     const layout = await vpPage.evaluate(() => {
       const cards = [...document.querySelectorAll('.airport-card')].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
       });
+      const acBox = document.querySelector('.s2-aircraft-panel')?.getBoundingClientRect();
+      const locBox = document.querySelector('.s2-location-panel')?.getBoundingClientRect();
       const footer = document.querySelector('[data-testid="airport-selection-footer"]')?.getBoundingClientRect();
       const scrollEl = document.querySelector('.airport-screen');
-      const brokenImgs = [...document.querySelectorAll('img')].filter((img) => !img.complete || img.naturalWidth === 0).length;
-      const rowCounts = {};
-      for (const c of cards) {
-        const row = Math.round(c.y / 60);
-        rowCounts[row] = (rowCounts[row] || 0) + 1;
-      }
+      const brokenImgs = [...document.querySelectorAll('.airport-thumb img')].filter((img) => !img.complete || img.naturalWidth === 0).length;
       return {
         clientWidth: scrollEl.clientWidth,
         scrollWidth: scrollEl.scrollWidth,
         cardCount: cards.length,
         minWidth: Math.min(...cards.map((c) => c.w)),
-        maxColsInRow: Math.max(...Object.values(rowCounts)),
+        twoPanelSideBySide: Boolean(acBox && locBox && locBox.left >= acBox.right - 2),
         footerPresent: Boolean(footer && footer.width > 200 && footer.height > 40),
         brokenImgs,
       };
     });
 
-    check(`responsive ${vp.name}: no overflow, ${vp.expectedCols}-col layout, 0 broken imgs`,
+    check(`responsive ${vp.name}: no overflow, ${vp.expectTwoPanel ? '2-panel' : 'stacked'} layout, 0 broken imgs`,
       layout.scrollWidth <= layout.clientWidth + 1
       && layout.cardCount === catalogue.length
       && layout.minWidth >= 240
-      && layout.maxColsInRow === vp.expectedCols
+      && layout.twoPanelSideBySide === vp.expectTwoPanel
       && layout.footerPresent
       && layout.brokenImgs === 0,
       JSON.stringify(layout));
@@ -290,6 +370,8 @@ try {
     if (up) {
       const prodPage = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       await prodPage.goto('http://localhost:4176/?direct=1', { waitUntil: 'networkidle' });
+      await prodPage.waitForSelector('[data-testid="landing-screen"]', { timeout: 15000 });
+      await prodPage.locator('[data-testid="play-in-browser"]').click();
       await prodPage.waitForSelector('[data-testid="airport-selection-screen"]', { timeout: 15000 });
       const prodCards = await prodPage.locator('.airport-card').count();
       const prodSim = await prodPage.evaluate(() => Boolean(window.__sim));

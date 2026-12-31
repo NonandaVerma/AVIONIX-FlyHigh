@@ -103,7 +103,7 @@ console.log('=== KR EXTERIOR ===\n');
    blade ended up sweeping around the wingtip. Measured, because a displaced
    part is easy to miss until it passes through the camera. */
 {
-  const measured = JSON.parse(readFileSync('docs/implementation/kr-parts.json', 'utf8'));
+  const measured = JSON.parse(readFileSync('test-results/kr-parts.json', 'utf8'));
   const centreOf = (nodeName) => {
     const k = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
     const hits = measured.parts.filter((q) => k(q.name).startsWith(k(nodeName)));
@@ -233,7 +233,7 @@ for (const [id, spec] of Object.entries(KR_SURFACES)) {
 
 check('No console or page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 
-await p.screenshot({ path: 'docs/implementation/kr-exterior.png' });
+await p.screenshot({ path: 'test-results/kr-exterior.png' });
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

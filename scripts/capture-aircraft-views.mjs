@@ -36,7 +36,7 @@ const shoot = async (name, az, el, dist) => {
     cam.fov=40; cam.updateProjectionMatrix();
   }, [az,el,dist]);
   await p.waitForTimeout(260);
-  await p.screenshot({path:`docs/implementation/ac-${name}.png`});
+  await p.screenshot({path:`test-results/ac-${name}.png`});
 };
 
 // Runway heading is 135 deg, so offset azimuths to get true aircraft-relative views.

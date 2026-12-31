@@ -7,9 +7,14 @@
  * anything else, because nothing depends on its internals.
  */
 import { useMemo, Suspense } from 'react';
+import * as THREE from 'three';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
 import { computeRunwaysGeometry } from './runwayGeometry.js';
 import { RunwayLightsNight } from './RunwayLightsNight.jsx';
+import { TrafficAircraft } from './TrafficAircraft.jsx';
+import { trafficRuntime } from './trafficRuntime.js';
+import { LightGun } from './LightGun.jsx';
+import { atcRuntime } from './atcRuntime.js';
 import { getSpawnConfig } from './spawnConfig.js';
 import { Terrain, DistantHaze } from './Terrain.jsx';
 import { RealTerrain } from './RealTerrain.jsx';
@@ -45,6 +50,23 @@ const surfaceColour = (surface) => SURFACE_COLOUR[String(surface ?? '').toUpperC
 const surfaceRoughness = (surface) =>
   (/GRASS|GRS|TURF|DIRT|GRVL/i.test(String(surface ?? '')) ? 1 : 0.95);
 const PAINT = '#e8e8e8';
+
+/**
+ * One material for every runway marking on the field.
+ *
+ * R3F builds a NEW material for each `<meshStandardMaterial>` element, so the
+ * forty-odd painted markings on a runway were carrying forty-odd identical
+ * materials — same colour, same roughness, no texture, nothing to tell them
+ * apart. Module-level because every marking at every airport wants the same
+ * white paint, and they are immutable once built.
+ *
+ * This does not reduce draw calls: each marking is still its own mesh. What
+ * it removes is redundant material state and the memory behind it.
+ */
+const PAINT_MATERIAL = new THREE.MeshStandardMaterial({
+  color: PAINT,
+  roughness: 0.9,
+});
 
 /** Centreline dashes + threshold bars + touchdown zone, drawn as flat planes. */
 function RunwayMarkings({ length, width, leOffsetM = 0, heOffsetM = 0 }) {
@@ -85,9 +107,14 @@ function RunwayMarkings({ length, width, leOffsetM = 0, heOffsetM = 0 }) {
   return (
     <group>
       {marks.map((m, i) => (
-        <mesh key={i} position={m.pos} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <mesh
+          key={i}
+          position={m.pos}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+          material={PAINT_MATERIAL}
+        >
           <planeGeometry args={m.size} />
-          <meshStandardMaterial color={PAINT} roughness={0.9} />
         </mesh>
       ))}
     </group>
@@ -238,6 +265,47 @@ export function Airport({
           activeEnd={activeEnd}
         />
       ))}
+
+      {/*
+        AI circuit traffic, on the PRIMARY runway only.
+
+        One runway, because the traffic model separates aircraft from each
+        other on a single circuit — putting independent fleets on two
+        runways at Dubai would have them crossing in front of one another
+        with nothing arbitrating, which is worse than no traffic at all.
+      */}
+      <TrafficScene airport={airport} runwayGeoms={runwayGeoms} origin={resolvedOrigin} />
+
+      {/*
+        The tower's signal lamp. Dark unless the radio is down at a towered
+        field — which is the only circumstance in which it exists.
+      */}
+      <LightGun origin={{ latDeg: airport.latDeg, lonDeg: airport.lonDeg }} />
     </group>
+  );
+}
+
+
+/**
+ * Binds the traffic runtime to the field and renders the aeroplanes.
+ *
+ * Separated from `Airport` so the runtime is pointed at a runway in ONE
+ * place. The lights, the instructor and the renderer all read the same
+ * occupancy, and three independent copies of it would eventually disagree.
+ */
+function TrafficScene({ airport, runwayGeoms, origin }) {
+  const runway = airport?.runways?.[0] ?? null;
+  if (!runway || !runwayGeoms?.length) return null;
+
+  trafficRuntime.setRunway(airport, runway, { count: 3, seed: 7 });
+  atcRuntime.setAirport(airport, runway);
+  const engine = trafficRuntime.engine;
+  if (!engine) return null;
+
+  return (
+    <TrafficAircraft
+      engine={engine}
+      origin={{ latDeg: airport.latDeg, lonDeg: airport.lonDeg }}
+    />
   );
 }

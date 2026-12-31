@@ -196,6 +196,6 @@ check('No console/page errors', errs.length === 0, errs.slice(0, 3).join(' | '))
 
 console.log(`\npeak altitude ${tr.maxAgl.toFixed(0)} ft AGL · max bank ${tr.maxBank.toFixed(1)}° · sim time ${st.t.toFixed(0)} s`);
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
-await p.screenshot({ path: 'docs/implementation/shot-landed.png' });
+await p.screenshot({ path: 'test-results/shot-landed.png' });
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

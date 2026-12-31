@@ -107,7 +107,7 @@ const pb1 = await p.evaluate(()=>window.__sim.controls.parkingBrake);
 check('Clicking the parking brake toggles it', pb1 !== pb0, `${pb0} -> ${pb1}`);
 
 check('No page errors', errs.length===0, errs.slice(0,2).join(' | '));
-await p.screenshot({path:'docs/implementation/shot-controls.png'});
+await p.screenshot({path:'test-results/shot-controls.png'});
 console.log(`\n=== ${fails===0?'ALL CHECKS PASSED':fails+' FAILED'} ===`);
 await b.close();
 process.exit(fails?1:0);

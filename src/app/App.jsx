@@ -11,10 +11,15 @@ import * as THREE from 'three';
 
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
-import { useSimStore } from '../store/useSimStore.js';
+import { radios } from '../navigation/radioState.js';
+import { useSimStore, isDevDirectBoot } from '../store/useSimStore.js';
+import { hardwareLink, LINK_STATUS } from '../controls/mqttAdapter.js';
+import { gamepadLink, GAMEPAD_STATUS } from '../controls/gamepadAdapter.js';
 import { DEFAULT_AIRPORT, originFor, startPositionFor } from '../environment/airports.js';
 import { getAirport } from '../environment/airportCatalogue.js';
 import { AirportSelectionScreen } from './AirportSelectionScreen.jsx';
+import { LandingScreen } from './LandingScreen.jsx';
+import { LandingSubpage } from './LandingSubpage.jsx';
 import { Airport } from '../environment/Airport.jsx';
 import { Aircraft } from '../aircraft/Aircraft.jsx';
 import { CameraRig } from '../camera/CameraRig.jsx';
@@ -36,6 +41,15 @@ import { startWeather, relocateWeather, stopWeather } from '../weather/weatherRu
 import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 import { HardwarePanel } from './HardwarePanel.jsx';
 import { AutopilotPanel } from './AutopilotPanel.jsx';
+import { AirfieldPanel } from './AirfieldPanel.jsx';
+import { HudDock, DockButton, HudDrawer } from './HudDock.jsx';
+import {
+  IconTelemetry, IconWeather, IconAudio, IconChecklist, IconControls,
+  IconAirfield, IconAutopilot, IconFailures, IconHardware, IconKeyboard,
+  IconInstructor,
+} from './hudIcons.jsx';
+import { useHudBadges } from './useHudBadges.js';
+import './flightDeck.css';
 import { FailuresPanel } from './FailuresPanel.jsx';
 import { TimeBar } from './TimeBar.jsx';
 import { navigation } from '../navigation/navigationState.js';
@@ -74,6 +88,20 @@ function SimulationDriver({ r3fRef }) {
     if (!simulation.ready) return;
     simulation.update();
     simulation.flushControls();
+
+    /*
+      THE RADIO'S POWER STATE, AT APP LEVEL.
+
+      `radios.setPowered` had exactly one caller — a cockpit radio VIEW
+      component — so from any external camera the avionics bus read as dead
+      and `tuneCom` silently refused to move. The radio worked and the knob
+      did nothing.
+
+      It belongs here, in the one place that already owns the per-frame
+      telemetry tick, rather than in a renderer that happens to be looking at
+      the same array. (Moved out of `TrafficAircraft` on 2026-12-31.)
+    */
+    radios.setPowered(simulation.current[T.AVIONICS_ON] > 0.5);
   }, -100);
   return null;
 }
@@ -155,11 +183,39 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
   const showPanels = useSimStore((s) => s.showPanels);
   const showDebug = useSimStore((s) => s.showDebug);
   const useRealTerrain = useSimStore((s) => s.useRealTerrain);
+  const hardwareCardVisible = useSimStore((s) => s.hardwareCardVisible);
+  const [hardwareActive, setHardwareActive] = useState(() => (
+    hardwareLink.snapshot().state !== LINK_STATUS.DISCONNECTED
+    || gamepadLink.snapshot().status === GAMEPAD_STATUS.ACTIVE
+  ));
+
+  useEffect(() => {
+    const offMqtt = hardwareLink.subscribe((s) => {
+      if (s.state !== LINK_STATUS.DISCONNECTED) setHardwareActive(true);
+    });
+    const offPad = gamepadLink.subscribe((s) => {
+      if (s.status === GAMEPAD_STATUS.ACTIVE) setHardwareActive(true);
+    });
+    return () => { offMqtt(); offPad(); };
+  }, []);
+
+  const showHardwarePanel = hardwareCardVisible || isDevDirectBoot() || hardwareActive;
 
   const poseRef = useRef({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
   const r3fRef = useRef({ camera: null, gl: null, scene: null });
   const lastStartedGenRef = useRef(null);
   const [instructorGuidance, setInstructorGuidance] = useState(null);
+
+  /*
+    Which drawer is open, or null. ONE at a time, deliberately: two open
+    drawers reintroduce the stacking problem that broke the rails, and the
+    viewport budget has not changed. A drawer is a place you go to read
+    something and then leave.
+  */
+  const [hud, setHud] = useState(null);
+  const toggleHud = useCallback((id) => setHud((cur) => (cur === id ? null : id)), []);
+  const closeHud = useCallback(() => setHud(null), []);
+  const badges = useHudBadges();
 
   useKeyboardControls();
   useAircraftAudio(loadGeneration);
@@ -357,7 +413,15 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
               FPS counter — see `.titlebar` in styles.css. */}
           <header className={`titlebar${showDebug ? ' has-fps' : ''}`}>
             <strong>Cessna 172S</strong>
-            <span className="dim">{sceneAirport.icao} · {sceneAirport.name} · RWY {sceneAirport.runway.designator}</span>
+            {/*
+              Split into three spans so a narrow screen can drop the long
+              field NAME while keeping the ICAO and the runway — the two
+              parts a pilot actually needs. As one string it wrapped into a
+              column of single words at 390 px.
+            */}
+            <span className="dim tb-icao">{sceneAirport.icao}</span>
+            <span className="dim tb-name">· {sceneAirport.name} ·</span>
+            <span className="dim tb-rwy">RWY {sceneAirport.runway.designator}</span>
             <span className={`pill ${status}`}>{status}</span>
             {useRealTerrain && status === 'ready' && airportLoadState?.terrainBadge && (
               <span
@@ -387,35 +451,152 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
           {/* Left rail: readouts and reference. Each panel is its own card and
               the rail scrolls internally, so nothing is clipped off the bottom
               of the viewport when the stack gets tall. */}
-          <div className="left-rail">
-            <TelemetryPanel />
-            {/* Weather telemetry. Sits directly beneath the flight telemetry it
-                complements, in the same card style — no new UI region. */}
-            <WeatherPanel />
-            {/* Annunciators (only when a condition is active) and the audio
-                mixer. The 3D stall light on the glareshield is untouched. */}
-            <AnnunciatorPanel />
-            {/* Procedural checklists, evaluated against actual aircraft state. */}
-            <ChecklistPanel key={loadGeneration} />
-          </div>
+          {/*
+            THE DOCK.
 
-          {/* Right rail: the controls in the upper half, the keyboard
-              reference and voice instructor beneath them. */}
-          <div className="right-rail">
+            Two floating pills of icons, and exactly one drawer open at a
+            time. Replaces eleven stacked cards that boxed the sky in on
+            three sides, overflowed below 1280 px, and gave the weather the
+            same prominence as the keyboard reference whether or not anyone
+            wanted either.
+
+            Nothing is open until it is asked for, so the default state of
+            this screen is the aeroplane and the world.
+          */}
+          <HudDock side="left">
+            <DockButton
+              icon={IconTelemetry} label="Flight Telemetry" testid="dock-telemetry"
+              active={hud === 'telemetry'} onClick={() => toggleHud('telemetry')}
+            />
+            <DockButton
+              icon={IconWeather} label="Live Weather & Wind" testid="dock-weather"
+              active={hud === 'weather'} onClick={() => toggleHud('weather')}
+              badge={badges.weather}
+            />
+            <DockButton
+              icon={IconAudio} label="Audio Mixer" testid="dock-audio"
+              active={hud === 'audio'} onClick={() => toggleHud('audio')}
+              badge={badges.audio}
+            />
+            <DockButton
+              icon={IconChecklist} label="Flight Checklists" testid="dock-checklist"
+              active={hud === 'checklist'} onClick={() => toggleHud('checklist')}
+            />
+          </HudDock>
+
+          <HudDock side="right">
+            <DockButton
+              icon={IconControls} label="Flight Controls" testid="dock-controls"
+              active={hud === 'controls'} onClick={() => toggleHud('controls')}
+            />
+            <DockButton
+              icon={IconAirfield} label="Airfield / ATIS / Lighting / ATC" testid="dock-airfield"
+              active={hud === 'airfield'} onClick={() => toggleHud('airfield')}
+              badge={badges.airfield}
+            />
+            <DockButton
+              icon={IconAutopilot} label="Autopilot (KAP 140)" testid="dock-autopilot"
+              active={hud === 'autopilot'} onClick={() => toggleHud('autopilot')}
+              badge={badges.autopilot}
+            />
+            <DockButton
+              icon={IconFailures} label="System Failures" testid="dock-failures"
+              active={hud === 'failures'} onClick={() => toggleHud('failures')}
+              badge={badges.failures}
+            />
+            {showHardwarePanel && (
+              <DockButton
+                icon={IconHardware} label="Hardware Link" testid="dock-hardware"
+                active={hud === 'hardware'} onClick={() => toggleHud('hardware')}
+                badge={badges.hardware}
+              />
+            )}
+            <DockButton
+              icon={IconKeyboard} label="Keyboard Shortcuts" testid="dock-keyboard"
+              active={hud === 'keyboard'} onClick={() => toggleHud('keyboard')}
+            />
+            <DockButton
+              icon={IconInstructor} label="Live Flight Instructor" testid="dock-instructor"
+              active={hud === 'instructor'} onClick={() => toggleHud('instructor')}
+              badge={badges.instructor}
+            />
+          </HudDock>
+
+          {/* Left drawers. */}
+          <HudDrawer
+            side="left" title="Telemetry" icon={IconTelemetry}
+            open={hud === 'telemetry'} onClose={closeHud} testid="drawer-telemetry"
+          >
+            <TelemetryPanel />
+          </HudDrawer>
+          <HudDrawer
+            side="left" title="Weather" icon={IconWeather}
+            open={hud === 'weather'} onClose={closeHud} testid="drawer-weather"
+          >
+            <WeatherPanel />
+          </HudDrawer>
+          <HudDrawer
+            side="left" title="Audio" icon={IconAudio}
+            open={hud === 'audio'} onClose={closeHud} testid="drawer-audio"
+          >
+            <AnnunciatorPanel />
+          </HudDrawer>
+          <HudDrawer
+            side="left" title="Checklists" icon={IconChecklist}
+            open={hud === 'checklist'} onClose={closeHud} testid="drawer-checklist"
+          >
+            <ChecklistPanel key={loadGeneration} />
+          </HudDrawer>
+
+          {/* Right drawers. */}
+          <HudDrawer
+            side="right" title="Controls" icon={IconControls}
+            open={hud === 'controls'} onClose={closeHud} testid="drawer-controls"
+          >
             <ControlStrip onStartEngine={runStartSequence} onStopEngine={shutdownEngine} />
-            {/* External hardware link (Velxio ESP32 over MQTT). Sits with the
-                other control surfaces rather than the telemetry readouts, and
-                opens no socket until the pilot presses connect. */}
+          </HudDrawer>
+          <HudDrawer
+            side="right" title="Airfield" icon={IconAirfield}
+            open={hud === 'airfield'} onClose={closeHud} testid="drawer-airfield"
+          >
+            <AirfieldPanel airport={sceneAirport} />
+          </HudDrawer>
+          <HudDrawer
+            side="right" title="Autopilot" icon={IconAutopilot}
+            open={hud === 'autopilot'} onClose={closeHud} testid="drawer-autopilot"
+          >
             <AutopilotPanel />
+          </HudDrawer>
+          <HudDrawer
+            side="right" title="Failures" icon={IconFailures}
+            open={hud === 'failures'} onClose={closeHud} testid="drawer-failures"
+          >
             <FailuresPanel />
-            <HardwarePanel />
+          </HudDrawer>
+          {showHardwarePanel && (
+            <HudDrawer
+              side="right" title="Hardware" icon={IconHardware}
+              open={hud === 'hardware'} onClose={closeHud} testid="drawer-hardware"
+            >
+              <HardwarePanel />
+            </HudDrawer>
+          )}
+          <HudDrawer
+            side="right" title="Keyboard" icon={IconKeyboard}
+            open={hud === 'keyboard'} onClose={closeHud} testid="drawer-keyboard"
+          >
             <KeyboardPanel />
+          </HudDrawer>
+          <HudDrawer
+            side="right" title="Instructor" icon={IconInstructor}
+            open={hud === 'instructor'} onClose={closeHud} testid="drawer-instructor"
+          >
             <InstructorPanel
               airport={sceneAirport}
               loadGeneration={loadGeneration}
               onGuidanceChange={setInstructorGuidance}
             />
-          </div>
+          </HudDrawer>
 
           {cameraMode !== 'cockpit' && showInstruments && <InstrumentPanel />}
         </div>
@@ -461,19 +642,44 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
 export default function App() {
   const selectedAirportIcao = useSimStore((s) => s.selectedAirportIcao);
   const confirmedAirportIcao = useSimStore((s) => s.confirmedAirportIcao);
+  const selectedAircraftId = useSimStore((s) => s.selectedAircraftId);
+  const hardwareCardVisible = useSimStore((s) => s.hardwareCardVisible);
+  const landingOpen = useSimStore((s) => s.landingOpen);
+  const landingPage = useSimStore((s) => s.landingPage);
   const hasEnteredSimulator = useSimStore((s) => s.hasEnteredSimulator);
   const selectionOpen = useSimStore((s) => s.selectionOpen);
   const loadGeneration = useSimStore((s) => s.loadGeneration);
+  const enterAirportSelection = useSimStore((s) => s.enterAirportSelection);
+  const openLanding = useSimStore((s) => s.openLanding);
+  const syncLandingPageFromHash = useSimStore((s) => s.syncLandingPageFromHash);
+  const selectAircraft = useSimStore((s) => s.selectAircraft);
+  const setHardwareCardVisible = useSimStore((s) => s.setHardwareCardVisible);
   const selectAirport = useSimStore((s) => s.selectAirport);
   const confirmAirport = useSimStore((s) => s.confirmAirport);
+
+  useEffect(() => {
+    window.addEventListener('hashchange', syncLandingPageFromHash);
+    return () => window.removeEventListener('hashchange', syncLandingPageFromHash);
+  }, [syncLandingPageFromHash]);
 
   const confirmedAirport = confirmedAirportIcao ? getAirport(confirmedAirportIcao) : null;
 
   if (!hasEnteredSimulator) {
+    if (landingOpen) {
+      if (landingPage !== 'home') {
+        return <LandingSubpage page={landingPage} />;
+      }
+      return <LandingScreen onPlay={enterAirportSelection} />;
+    }
     return (
       <AirportSelectionScreen
         selectedIcao={selectedAirportIcao}
+        selectedAircraftId={selectedAircraftId}
+        hardwareCardVisible={hardwareCardVisible}
         onSelectAirport={selectAirport}
+        onSelectAircraft={selectAircraft}
+        onToggleHardwareCard={setHardwareCardVisible}
+        onBackHome={openLanding}
         onConfirm={() => confirmAirport()}
       />
     );
@@ -489,7 +695,11 @@ export default function App() {
       {selectionOpen && (
         <AirportSelectionScreen
           selectedIcao={selectedAirportIcao}
+          selectedAircraftId={selectedAircraftId}
+          hardwareCardVisible={hardwareCardVisible}
           onSelectAirport={selectAirport}
+          onSelectAircraft={selectAircraft}
+          onToggleHardwareCard={setHardwareCardVisible}
           onConfirm={() => confirmAirport()}
           overlayMode
         />

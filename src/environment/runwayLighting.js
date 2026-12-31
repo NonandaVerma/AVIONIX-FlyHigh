@@ -114,6 +114,77 @@ export const PAPI_FROM_THRESHOLD_M = 300;
  */
 export const PAPI_TYPE = { P2: 'P2', P4: 'P4' };
 
+/**
+ * Edge-light intensity class.
+ *
+ * Not a brightness slider — a statement about what equipment is installed.
+ * LIRL is a fixed low-intensity system with no steps at all; MIRL has three;
+ * HIRL has five and is what a runway flown to CAT II/III minima carries.
+ *
+ * The class limits what pilot-controlled lighting can do: asking a LIRL field
+ * for high intensity does nothing, because there is nothing there to turn up.
+ */
+export const INTENSITY_CLASS = {
+  /** Low intensity. One fixed step. */
+  LIRL: 'LIRL',
+  /** Medium intensity. Three steps — the GA norm. */
+  MIRL: 'MIRL',
+  /** High intensity. Five steps. */
+  HIRL: 'HIRL',
+};
+
+/** How many selectable steps each class actually has. */
+export const INTENSITY_STEPS = {
+  [INTENSITY_CLASS.LIRL]: 1,
+  [INTENSITY_CLASS.MIRL]: 3,
+  [INTENSITY_CLASS.HIRL]: 5,
+};
+
+/**
+ * Relative luminance of each step, as a fraction of that system's maximum.
+ *
+ * Real step ratios are roughly logarithmic rather than linear, because the
+ * eye is: stepping 10% -> 30% -> 100% reads as three even increments, where
+ * 33% -> 66% -> 100% reads as "dim, bright, barely different".
+ */
+export const INTENSITY_FRACTION = {
+  [INTENSITY_CLASS.LIRL]: [1],
+  [INTENSITY_CLASS.MIRL]: [0.1, 0.3, 1],
+  [INTENSITY_CLASS.HIRL]: [0.02, 0.06, 0.15, 0.4, 1],
+};
+
+/**
+ * Pilot-controlled lighting, by what the keying actually selects.
+ *
+ * ── WHY THIS IS THE PRIMARY LIGHTING INTERFACE AT A GA FIELD ──
+ * A non-towered airport has nobody to switch the lights on. So the pilot does
+ * it, from the aeroplane, by keying the microphone on the field's published
+ * frequency — 7 clicks for high, 5 for medium, 3 for low, all within five
+ * seconds. The system runs for fifteen minutes and then switches itself off.
+ *
+ * This is not a convenience feature. At KHAF at night it is the ONLY way the
+ * runway lights exist at all, and a pilot who does not know it arrives at a
+ * black field.
+ */
+export const PCL_TYPE = {
+  /** No pilot control — the lights are on a timer or always lit. */
+  NONE: 'NONE',
+  /** 3/5/7 clicks select low/medium/high. */
+  THREE_STEP: 'THREE_STEP',
+  /** Any valid keying turns the system on at its single intensity. */
+  ONE_STEP: 'ONE_STEP',
+};
+
+/** Clicks required, and what each selects. */
+export const PCL_CLICKS = { LOW: 3, MEDIUM: 5, HIGH: 7 };
+
+/** All clicks must land inside this window, seconds. */
+export const PCL_WINDOW_SEC = 5;
+
+/** How long the system stays lit after the last keying, seconds. */
+export const PCL_DURATION_SEC = 15 * 60;
+
+
 /** Metres per foot, for the published displacement figures. */
 const FT_TO_M = 0.3048;
 
@@ -436,6 +507,137 @@ export function runwayLights(geometry, spec = {}) {
     landingThresholds: thr,
     lightingClass,
   };
+}
+
+/**
+ * RUNWAY ENTRANCE LIGHTS — a row of red lights across a taxiway at the
+ * holding position, facing the aeroplane about to enter.
+ *
+ * ── WHAT THEY MEAN, EXACTLY ──
+ * "The runway is unsafe to enter right now." Nothing more. They are driven
+ * by surveillance, not by a controller, and they NEVER say the runway is
+ * safe — a dark REL means only that the system sees no conflict.
+ *
+ * That is precisely why REL can exist in this simulator while stop bars
+ * cannot. A stop bar is switched by a controller and means "wait for me";
+ * this is switched by the traffic itself and means "something is there".
+ *
+ * @param {object} holdPoint  `{x, z}` on the taxiway centreline at the hold line
+ * @param {number} facingRad  taxiway heading, so the row lies ACROSS it
+ * @param {number} widthM     taxiway width
+ */
+export function relLights(holdPoint, facingRad, widthM = 18) {
+  const lights = [];
+  const px = Math.cos(facingRad);
+  const pz = -Math.sin(facingRad);
+
+  /*
+    Spaced across the full taxiway width. A real REL array spans the holding
+    position so it cannot be straddled or driven around, which is the whole
+    reason it is a row rather than a pair.
+  */
+  const count = Math.max(3, Math.round(widthM / 3));
+  for (let i = 0; i < count; i++) {
+    const f = (i / (count - 1) - 0.5) * widthM;
+    lights.push({
+      x: holdPoint.x + px * f,
+      y: 0.05,
+      z: holdPoint.z + pz * f,
+      colour: LIGHT.RED,
+      kind: 'rel',
+    });
+  }
+  return lights;
+}
+
+/**
+ * STOP BARS — a row of steady red lights across a taxiway at the holding
+ * position, switched by a CONTROLLER.
+ *
+ * ── HOW THIS DIFFERS FROM REL, WHICH LOOKS IDENTICAL ──
+ * Both are red rows at the same holding position. The difference is who
+ * operates them and therefore what they mean:
+ *
+ *   REL is automatic, driven by surveillance, and says "something is on the
+ *   runway". It never grants permission, and it goes dark on its own.
+ *
+ *   A STOP BAR is switched by Ground or Tower and says "wait for me". It is
+ *   lit by DEFAULT and is extinguished only when a controller clears you
+ *   across — and the rule it carries is absolute: a lit stop bar may never
+ *   be crossed, whatever anybody said on the radio.
+ *
+ * That is why stop bars could not exist here until there was a controller.
+ * A stop bar with nobody to switch it off is a red bar you wait at forever.
+ *
+ * @param {object} holdPoint  `{x, z}` on the taxiway centreline
+ * @param {number} facingRad  taxiway heading, so the bar lies ACROSS it
+ * @param {number} widthM     taxiway width
+ */
+export function stopBarLights(holdPoint, facingRad, widthM = 18) {
+  const lights = [];
+  const px = Math.cos(facingRad);
+  const pz = -Math.sin(facingRad);
+
+  /*
+    Closer spacing than REL — a stop bar is a continuous-looking line of
+    light, which is what makes it read as a barrier rather than as a row of
+    lamps you might drive between.
+  */
+  const count = Math.max(5, Math.round(widthM / 1.8));
+  for (let i = 0; i < count; i++) {
+    const f = (i / (count - 1) - 0.5) * widthM;
+    lights.push({
+      x: holdPoint.x + px * f,
+      y: 0.05,
+      z: holdPoint.z + pz * f,
+      colour: LIGHT.RED,
+      kind: 'stopbar',
+    });
+  }
+  return lights;
+}
+
+/** Takeoff hold lights run this far down the runway, metres (~1,500 ft). */
+export const THL_LENGTH_M = 460;
+
+/** THL rows sit this far either side of the centreline, metres. */
+export const THL_OFFSET_M = 1.8;
+
+/**
+ * TAKEOFF HOLD LIGHTS — two rows of red lights flanking the runway
+ * centreline at the departure position, facing the aeroplane lined up.
+ *
+ * ── A DIFFERENT QUESTION FROM REL ──
+ * REL asks "may I enter?". THL asks "may I GO?" — and it is asked by an
+ * aeroplane already lined up on the runway, which is why the system must
+ * ignore that aeroplane's own presence. A THL lit by the aircraft sitting on
+ * it would be permanently red, and a permanently red light is one nobody
+ * looks at any more.
+ *
+ * @param {object} threshold  departure end, ENU
+ * @param {number} ux,uz      unit vector down the runway
+ * @param {number} px,pz      perpendicular unit vector
+ */
+export function thlLights(threshold, ux, uz, px, pz) {
+  const lights = [];
+  const SPACING_M = 30;
+  const count = Math.max(2, Math.round(THL_LENGTH_M / SPACING_M));
+
+  for (let i = 0; i < count; i++) {
+    const d = i * SPACING_M;
+    const cx = threshold.x + ux * d;
+    const cz = threshold.z + uz * d;
+    for (const side of [1, -1]) {
+      lights.push({
+        x: cx + px * THL_OFFSET_M * side,
+        y: 0.05,
+        z: cz + pz * THL_OFFSET_M * side,
+        colour: LIGHT.RED,
+        kind: 'thl',
+      });
+    }
+  }
+  return lights;
 }
 
 /**

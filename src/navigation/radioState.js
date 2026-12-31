@@ -156,3 +156,12 @@ export const radios = {
     return powered && (state.xpdr.mode === 'ON' || state.xpdr.mode === 'ALT');
   },
 };
+
+/*
+  Dev handle, so a headless test can tune the radio the way a pilot does
+  rather than faking the state the app owns. Never read by anything that
+  renders.
+*/
+if (typeof globalThis !== 'undefined' && import.meta.env?.DEV) {
+  globalThis.__radios = radios;
+}

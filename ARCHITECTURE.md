@@ -1,6 +1,6 @@
 # Current Architecture Reference
 
-**Last Reconciled:** 2026-12-16  
+**Last Reconciled:** 2026-12-31  
 **Status:** Authoritative documentation of the implemented codebase in [`src/`](src/) and [`public/`](public/). *(Supersedes early Phase 0 `Status: proposed` architecture docs in `docs/architecture/`.)*
 
 ---
@@ -94,14 +94,53 @@ src/
 │  ├─ patternRoute.js                     # Active-airport visual circuit waypoints (+800 ft AGL relative to field elevation, MFD load/clear)
 │  └─ instructorEngine.js                 # Read-only CFI state machine emitting 150 ms priority HUD cues (disables cleanly if unsupported)
 ├─ environment/
-│  ├─ airportCatalogue.js                 # Extensible 4-airport OurAirports CC0 catalogue (KHAF/KSQL/KPAO/EGHI), datum & QUALITY tags
-│  ├─ imageryProvider.js                  # Decoupled imagery selection (USGS NAIP CONUS / EOX s2cloudless_3857 2016 CC BY 4.0 / terrain-only) & probe
+│  │  # ── Field data & terrain ──────────────────────────────────────────────
+│  ├─ airportCatalogue.js                 # Extensible 6-airport OurAirports public-domain catalogue (KHAF/KSQL/KPAO/EGHI/LOWI/OMDB), datum & QUALITY tags
+│  ├─ imageryProvider.js                  # Decoupled imagery selection (basemap.at 30 cm AT / USGS ~1 m CONUS / EOX s2cloudless ~10 m global) & probe
 │  ├─ runwayGeometry.js                   # Endpoint-derived ENU runway midpoint, vector length, and true heading calculator
 │  ├─ spawnConfig.js & spawnPosition.js   # Centralised runway-end lineup config (`le` + offset) & spherical geodesic spawn calculator
 │  ├─ airports.js                         # Exports KHAF, DEFAULT_AIRPORT=KHAF, catalogue-driven originFor() & runway-aligned startPositionFor()
-│  ├─ Airport.jsx & AirportStructures.jsx # Endpoint-placed runway strip, markings, WeatherVisuals, and procedural placeholder structures
+│  ├─ osmScenery.js & osmSceneryGeometry.js  # Build-time OSM buildings/taxiways/aprons (ODbL), obstruction lights on tall structures
 │  ├─ RealTerrain.jsx                     # 3d-tiles-renderer (AWS Terrarium z14 + decoupled imageryProvider), ortho ECEF->ENU, runway displacementMap flattening
-│  └─ Terrain.jsx                         # Procedural terrain fallback (toggled by KeyT or loading Suspense)
+│  ├─ Terrain.jsx                         # Procedural terrain fallback (toggled by KeyT or loading Suspense)
+│  │
+│  │  # ── Sun & day/night (2026-12-30) — NO external API ────────────────────
+│  ├─ solarPosition.js                    # NOAA solar position, refraction, twilight bands, sunrise/sunset/solar noon, local mean time from longitude
+│  ├─ daylightModel.js                    # Sun elevation -> `nightness` (0 day, 1 dark) + sky/cloud/ambient multipliers
+│  │
+│  │  # ── Airfield lighting (2026-12-30/31) ─────────────────────────────────
+│  ├─ runwayLighting.js                   # ALL light geometry: edge/threshold/runway-end/centreline/TDZ/MALSR/ALSF-2/REIL/PAPI/taxiway/REL/THL/stop bars; LIRL-MIRL-HIRL; PCL vocabulary
+│  ├─ airportLighting.js                  # Per-runway installed equipment keyed `ICAO/designator`, with PUBLISHED/ASSUMED/DISPUTED provenance
+│  ├─ lightSprites.js                     # Per-pixel glow textures (canvas gradients band visibly; these do not)
+│  ├─ airfieldSigns.js                    # FAA AC 150/5340-18 sign colour code, layout, runway guard-light (wig-wag) phase
+│  ├─ cockpitLighting.js                  # Panel/flood/phosphor levels, electrical-bus gating
+│  │
+│  │  # ── Pilot-controlled lighting ─────────────────────────────────────────
+│  ├─ pclController.js                    # 3/5/7 mic clicks in a 5 s window, 15 min timeout from LAST keying, wrong-frequency detection
+│  ├─ fieldLighting.js                    # Live runtime; incandescent filament inertia (tau 1.1 s up / 2.4 s down); announcement de-duplication
+│  │
+│  │  # ── Ground awareness (2026-12-31) ─────────────────────────────────────
+│  ├─ groundAwareness.js                  # Surface identification, OSM taxiway naming, holding positions, DIRECTIONAL runway remaining
+│  │
+│  │  # ── Weather broadcast (2026-12-31) ────────────────────────────────────
+│  ├─ atisBroadcast.js                    # ATIS (towered, information letter) vs AWOS (automated, no letter); spoken aviation phraseology
+│  ├─ atisRuntime.js                      # Reception gating (tuned + powered), Web Speech, explicit no-loop policy, text always available
+│  │
+│  │  # ── AI traffic & runway occupancy (2026-12-31) ────────────────────────
+│  ├─ trafficEngine.js                    # Kinematic circuit traffic (NO JSBSim per aircraft); self-separation; downwind spacing; seeded
+│  ├─ runwayOccupancy.js                  # CLEAR/OCCUPIED/ARRIVING/DEPARTING; REL & THL activation; time-to-threshold arrival gate
+│  ├─ trafficRuntime.js                   # THE single occupancy source shared by lights, renderer, ATC and instructor
+│  │
+│  │  # ── Virtual ATC (2026-12-31) ──────────────────────────────────────────
+│  ├─ atcEngine.js                        # Clearance state machine gated on occupancy; CTAF self-announcement; light-gun signals
+│  ├─ atcRuntime.js                       # Radio reachability, stop-bar state (default-DENY), transcript, speech
+│  │
+│  │  # ── Renderers (three.js only; no domain logic) ────────────────────────
+│  ├─ Airport.jsx & AirportStructures.jsx # Runway strip, markings, WeatherVisuals, lit windsock, procedural structures
+│  ├─ RunwayLightsNight.jsx               # Two-pass halo+core points, PAPI from the AIRCRAFT eye, rabbit, REIL, scintillation; RWSL/stop bars in a SEPARATE non-fading pass
+│  ├─ AirfieldSigns.jsx                   # Internally-lit sign panels and alternating guard lamps
+│  ├─ TrafficAircraft.jsx                 # Low-poly AI aircraft; red-left/green-right nav, strobes, beacon, landing light
+│  └─ LightGun.jsx                        # Tower signal lamp, AIMED at the aircraft, steady or flashing
 ├─ utils/
 │  ├─ units.js                            # Single SI <-> aviation unit boundary & geodeticToEnu()
 │  └─ geoid.js                            # Parses public/geoid/egm96-15.pgm, bilinear geoidHeight() lookup
@@ -166,6 +205,57 @@ src/
 **Wind convention, stated once and enforced in one file.** `windField.js` is the only place a compass direction becomes a vector. JSBSim's `atmosphere/wind-*-fps` hold the **velocity of the air mass** (the direction air moves TOWARDS), verified against `FGAuxiliary.cpp:158` (`vAeroUVW = vUVW - Tl2b * TotalWindNED`). A wind *from* 270 degrees therefore has a **positive east** component. All interpolation is done on u/v components; compass directions are produced only at the display boundary, because averaging 350 and 010 as numbers yields 180 — the exact opposite direction.
 
 **Data-quality vocabulary, enforced end to end.** Every value carries `OBSERVED` > `FORECAST` > `INTERPOLATED` > `STALE` > `SIMULATED` > `FALLBACK`; a blend takes the **weakest** label. This is what makes it structurally impossible for the UI to present a standard-atmosphere default as an observation.
+
+---
+
+### 3.x Airport Operations Flow (lighting, traffic, ATC)
+
+Added 2026-12-30/31. Full reference: [`docs/implementation/airport-operations.md`](docs/implementation/airport-operations.md).
+
+**One clock, one occupancy picture, one place each is advanced.**
+
+```
+weather.snapshot.time.validTimeMs + position
+        -> solarPosition()  -> elevation / azimuth
+        -> daylight()       -> nightness (0 day .. 1 dark)
+        -> sky, clouds, ambient, every light on the field
+```
+
+```
+TrafficAircraft.useFrame  (THE single driver, once per frame)
+   |
+   +-> radios.setPowered(T.AVIONICS_ON)        # bus state from TELEMETRY, not from a view
+   +-> trafficRuntime.tick(now, player)        # advances AI, recomputes occupancy
+   |        -> runwayOccupancy(runway, [...AI, PLAYER])
+   |              -> CLEAR | OCCUPIED | ARRIVING | DEPARTING
+   |              -> relActive() / thlActive()  --> RunwayLightsNight (separate non-fading pass)
+   +-> atcRuntime.tick({comMHz, avionicsOn, onGround, onRunway})
+            -> radioUp = avionicsOn && tuned-to-tower
+            -> radioUp  : atc.review(occupancy)  # cancels stale clearances
+            -> !radioUp : lightGunFor(...)       # towered only; logged AND shown
+            -> stopBarLit = !(CROSS | LINE_UP_AND_WAIT | TAKEOFF)
+```
+
+- **ATC ticks AFTER traffic**, so the controller acts on this frame's
+  occupancy. A clearance issued against a stale picture is the whole class of
+  error the occupancy gate exists to prevent.
+- `trafficRuntime.tick()` and `fieldLighting.tick()` are **idempotent per
+  timestamp** — `RunwayLightsNight` mounts once per runway, so a two-runway
+  field would otherwise advance the fleet and the filament twice a frame.
+- `fieldLighting` is keyed by **airport, not runway**: pilot-controlled
+  lighting is one radio receiver on the field, and keying off the designator
+  made the two instances at LOWI and OMDB wipe each other's state every frame.
+
+**Invariants worth not rediscovering:**
+
+| Invariant | Why |
+|---|---|
+| Scene ENU puts **north on negative Z** | Reading `z` as north mirrors taxiways about the field reference point — confidently wrong, not obviously broken |
+| `radios.setPowered` must come from **telemetry** | Its only caller was a cockpit *view* component, so in chase view the bus read dead and `tuneCom` silently refused |
+| Aiming lights hang off the **landing threshold**, pavement lights off the **pavement end** | Four of six fields are displaced; OMDB 12R by 715 m |
+| The player is **traffic** | They occupy a runway exactly as much as anyone else, and spawn on it |
+| The player is **not traffic to themselves** | THL, CROSS and LINE_UP all exclude `PLAYER`, or you block your own clearance |
+| One glidepath constant | `PAPI_GLIDEPATH_DEG`; a source-level test greps the instructor for a second one |
 
 ---
 

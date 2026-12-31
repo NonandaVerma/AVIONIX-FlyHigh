@@ -110,6 +110,14 @@ export function buildPatternRoute(airport = DEFAULT_AIRPORT) {
     reason: null,
     airport: ap,
     runwayIdent: rwyIdent,
+    /*
+      The FULL designator ("12/30"), not just the end being flown. The
+      lighting config is keyed by runway, not by direction — one runway, two
+      ends, one set of installed equipment.
+    */
+    runwayDesignator: runway.designator ?? null,
+    /* Which end this approach is to, so the right PAPI is read. */
+    approachEnd: endKey,
     threshold: th,
     runwayHeadingDeg: rwyHdg,
     fieldElevFt,

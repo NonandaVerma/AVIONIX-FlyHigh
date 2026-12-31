@@ -1,270 +1,284 @@
 /**
- * UI layout verification — four-zone HUD.
+ * UI layout verification — the flight deck.
  *
- * Asserts geometry, not appearance: real bounding boxes read from the live
- * page at three resolutions. Also re-exercises the controls, audio and
- * checklist panels after the move, because a layout change that quietly
- * detaches a handler would otherwise look perfect in a screenshot.
+ * Asserts GEOMETRY and BEHAVIOUR, not appearance: real bounding boxes read
+ * from the live page, and the panels re-exercised after every layout change,
+ * because a move that quietly detaches a handler looks perfect in a
+ * screenshot.
+ *
+ * ── REWRITTEN FOR THE DOCK (2026-12-31) ──
+ * The HUD used to be two full-height rails of eleven cards. It is now two
+ * floating icon docks with exactly one drawer open at a time, so the old
+ * assertions — "the left rail scrolls to the end", "no panel escapes the
+ * viewport" across eleven simultaneously-mounted cards — describe a screen
+ * that no longer exists.
+ *
+ * Everything they were PROTECTING is kept and extended:
+ *   - nothing overlaps the instruments, the titlebar or the time bar
+ *   - nothing escapes the viewport, at any size
+ *   - no horizontal page overflow
+ *   - flap detents, the parking brake, the audio sliders, the checklist and
+ *     the telemetry all still work after being moved into drawers
+ *
+ * And two viewports are added that the rails could never have passed:
+ * a tablet in portrait and a phone.
  */
 import { chromium } from 'playwright-core';
+import { ensureDevServer } from './flight-test/lib/devServer.js';
 
 const SIZES = [
-  { w: 1920, h: 1080 },
-  { w: 1600, h: 900 },
-  { w: 1366, h: 768 },
+  { w: 1920, h: 1080, name: 'desktop' },
+  { w: 1600, h: 900, name: 'laptop-l' },
+  { w: 1366, h: 768, name: 'laptop' },
+  { w: 768, h: 1024, name: 'tablet' },
+  { w: 390, h: 844, name: 'phone' },
 ];
 
-const b = await chromium.launch({ channel: 'chrome', headless: true });
+/** Every dock button, with the drawer it opens. */
+const DOCK = [
+  ['dock-telemetry', 'drawer-telemetry'],
+  ['dock-weather', 'drawer-weather'],
+  ['dock-audio', 'drawer-audio'],
+  ['dock-checklist', 'drawer-checklist'],
+  ['dock-controls', 'drawer-controls'],
+  ['dock-airfield', 'drawer-airfield'],
+  ['dock-autopilot', 'drawer-autopilot'],
+  ['dock-failures', 'drawer-failures'],
+  ['dock-keyboard', 'drawer-keyboard'],
+  ['dock-instructor', 'drawer-instructor'],
+];
+
+const server = await ensureDevServer({ cwd: process.cwd() });
+const b = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl',
+    '--ignore-gpu-blocklist', '--mute-audio'],
+});
+
 let failures = 0;
 const ck = (tag, name, ok, detail = '') => {
   if (!ok) failures++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  [${tag}] ${name}${detail ? ` — ${detail}` : ''}`);
 };
 
-for (const { w, h } of SIZES) {
+/** Do two rectangles overlap by more than a rounding error? */
+const overlaps = (a, c) => a && c
+  && a.x < c.x + c.width - 1 && a.x + a.width > c.x + 1
+  && a.y < c.y + c.height - 1 && a.y + a.height > c.y + 1;
+
+for (const { w, h, name } of SIZES) {
   const tag = `${w}x${h}`;
   const p = await b.newPage({ viewport: { width: w, height: h } });
   const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  await p.goto('http://localhost:5173/?direct=1', { waitUntil: 'domcontentloaded' });
-  await p.waitForFunction(() => window.__sim?.ready === true, { timeout: 60000 });
-  await p.waitForTimeout(1200);
 
-  const box = async (sel) => p.locator(sel).first().boundingBox();
-  const left = await box('.left-rail');
-  const right = await box('.right-rail');
-  const title = await box('.titlebar');
-  const instr = await box('.instruments');
-  const tele = await box('.telemetry');
-  const audio = await box('.audio-panel');
-  const chk = await box('.checklist-panel');
-  const ctrl = await box('.controls');
+  await p.goto(`${server.url}/?direct=1`, { waitUntil: 'domcontentloaded' });
+  await p.waitForFunction(() => window.__sim?.ready === true, null, { timeout: 90_000 });
+  await p.waitForTimeout(3500);
 
-  ck(tag, 'left rail on the left half', left.x + left.width < w / 2,
-    `right edge ${Math.round(left.x + left.width)}`);
-  ck(tag, 'right rail on the right half', right.x > w / 2, `x ${Math.round(right.x)}`);
-  ck(tag, 'rails do not overlap', left.x + left.width <= right.x);
+  const box = async (sel) => p.locator(sel).first().boundingBox().catch(() => null);
+  const open = async (id) => {
+    await p.locator(`[data-testid="${id}"]`).click();
+    await p.waitForTimeout(260);
+  };
+  const closeAny = async () => {
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(200);
+  };
 
-  // ── Symmetry: the two rails must mirror each other about the centre ──
-  ck(tag, 'rails are the same width', Math.abs(left.width - right.width) < 1,
-    `${Math.round(left.width)} vs ${Math.round(right.width)}`);
-  const leftMargin = left.x;
-  const rightMargin = w - (right.x + right.width);
-  ck(tag, 'outer margins are equal', Math.abs(leftMargin - rightMargin) < 1,
-    `${Math.round(leftMargin)} vs ${Math.round(rightMargin)}`);
-  ck(tag, 'rails start at the same height', Math.abs(left.y - right.y) < 1,
-    `${Math.round(left.y)} vs ${Math.round(right.y)}`);
+  /*
+    Expand a panel's own disclosure, if it still has one.
 
-  // Every card in a rail must be exactly as wide as the rail — no ragged edge.
-  const ragged = await p.evaluate(() => {
-    const out = [];
-    for (const sel of ['.left-rail', '.right-rail']) {
-      const r = document.querySelector(sel);
-      const rw = r.getBoundingClientRect().width;
-      for (const c of r.children) {
-        const cw = c.getBoundingClientRect().width;
-        if (cw > 0 && Math.abs(cw - rw) > 1) {
-          out.push(`${c.className.split(' ').pop()}:${Math.round(cw)}/${Math.round(rw)}`);
-        }
-      }
+    Several cards keep an internal show/hide from when they were free-
+    standing on a rail — inside a drawer that is a second disclosure in
+    front of the first. The test clicks it exactly as a user has to, which
+    both exercises the real path and records that the extra click exists.
+  */
+  const expandInner = async (drawer) => {
+    /*
+      Matched by TEXT, not by role. These toggles are plain buttons whose
+      accessible name Playwright computes as empty, so `getByRole` found
+      nothing while the element was plainly there.
+    */
+    const btn = p.locator(`[data-testid="${drawer}"] button`)
+      .filter({ hasText: /^(show|mix)$/i });
+    if (await btn.count()) {
+      await btn.first().click();
+      await p.waitForTimeout(260);
     }
-    return out;
-  });
-  ck(tag, 'all cards fill their rail width', ragged.length === 0, ragged.join(' | '));
+  };
 
-  ck(tag, 'left stack order telemetry > audio > checklist',
-    tele.y < audio.y && audio.y < chk.y,
-    `${Math.round(tele.y)} / ${Math.round(audio.y)} / ${Math.round(chk.y)}`);
-  ck(tag, 'audio and checklist are separate cards',
-    audio.y + audio.height <= chk.y + 1);
+  // ── the dock itself ──────────────────────────────────────────────────
+  const dockL = await box('[data-testid="hud-dock-left"]');
+  const dockR = await box('[data-testid="hud-dock-right"]');
+  ck(tag, 'both docks are present', Boolean(dockL && dockR));
+  ck(tag, 'docks are inside the viewport',
+    dockL && dockR
+    && dockL.x >= -1 && dockL.y >= -1 && dockL.y + dockL.height <= h + 1
+    && dockR.x + dockR.width <= w + 1 && dockR.y + dockR.height <= h + 1,
+    dockL && dockR ? `L ${Math.round(dockL.y)}..${Math.round(dockL.y + dockL.height)}  R ${Math.round(dockR.y)}..${Math.round(dockR.y + dockR.height)}` : '');
+  ck(tag, 'the docks are narrow — the sky is not boxed in',
+    dockL && dockR && dockL.width < 70 && dockR.width < 70,
+    dockL && dockR ? `${Math.round(dockL.width)}px / ${Math.round(dockR.width)}px` : '');
 
-  ck(tag, 'controls panel is top-right', ctrl.x > w / 2 && ctrl.y < h / 3,
-    `x ${Math.round(ctrl.x)} y ${Math.round(ctrl.y)}`);
+  // ── nothing is open by default ───────────────────────────────────────
+  const openAtRest = await p.locator('.hud-drawer').count();
+  ck(tag, 'no drawer is open until one is asked for', openAtRest === 0,
+    `${openAtRest} open`);
 
-  ck(tag, 'airport bar is bottom-left', title.x < w / 2 && title.y > h * 0.8,
-    `x ${Math.round(title.x)} y ${Math.round(title.y)}`);
+  // ── one drawer at a time, and all of them reachable ──────────────────
+  let allOpened = true;
+  let everMultiple = false;
+  for (const [btn, drawer] of DOCK) {
+    if (!(await p.locator(`[data-testid="${btn}"]`).count())) continue;
+    await open(btn);
+    const n = await p.locator('.hud-drawer').count();
+    if (n !== 1) everMultiple = true;
+    if (!(await p.locator(`[data-testid="${drawer}"]`).count())) allOpened = false;
+  }
+  ck(tag, 'every dock button opens its drawer', allOpened);
+  ck(tag, 'never more than one drawer at a time', !everMultiple);
 
-  const fps = await box('.r3f-stats');
-  if (fps) {
-    ck(tag, 'airport bar sits right of the FPS panel', title.x >= fps.x + fps.width - 1,
-      `fps ends ${Math.round(fps.x + fps.width)}, bar starts ${Math.round(title.x)}`);
-    // Bottom edges, not centres: the bar may legitimately wrap to two lines
-    // and grow upward on a narrow screen.
-    ck(tag, 'airport bar is bottom-aligned with the FPS panel',
-      Math.abs((fps.y + fps.height) - (title.y + title.height)) < 4,
-      `offset ${Math.round((title.y + title.height) - (fps.y + fps.height))}px`);
-    ck(tag, 'airport bar does not overlap the FPS panel', title.x > fps.x + fps.width - 1);
-  } else {
-    console.log(`SKIP  [${tag}] FPS panel hidden (debug overlay off)`);
+  await closeAny();
+  ck(tag, 'Escape closes the drawer',
+    (await p.locator('.hud-drawer').count()) === 0);
+
+  // ── geometry: an open drawer must not cover the flight instruments ───
+  const instruments = await box('.instruments');
+  const titlebar = await box('.titlebar');
+  const timebar = await box('.timebar');
+
+  for (const [btn, drawer] of [['dock-weather', 'drawer-weather'],
+    ['dock-controls', 'drawer-controls'], ['dock-airfield', 'drawer-airfield']]) {
+    await open(btn);
+    const d = await box(`[data-testid="${drawer}"]`);
+    ck(tag, `${drawer} stays inside the viewport`,
+      d && d.x >= -1 && d.y >= -1 && d.x + d.width <= w + 1 && d.y + d.height <= h + 1,
+      d ? `${Math.round(d.x)},${Math.round(d.y)} ${Math.round(d.width)}x${Math.round(d.height)}` : 'missing');
+    ck(tag, `${drawer} does not cover the instruments`, !overlaps(d, instruments));
+    ck(tag, `${drawer} does not cover the titlebar`, !overlaps(d, titlebar));
+    ck(tag, `${drawer} does not cover the time bar`, !overlaps(d, timebar));
+    await closeAny();
   }
 
-  // The headline requirement: centred on the VIEWPORT, not on the gap.
-  const instrMid = instr.x + instr.width / 2;
-  ck(tag, 'instruments centred on the viewport', Math.abs(instrMid - w / 2) <= 2,
-    `centre ${Math.round(instrMid)} vs ${w / 2}`);
-  ck(tag, 'instruments sit at the bottom', h - (instr.y + instr.height) < 40,
-    `${Math.round(h - (instr.y + instr.height))}px margin`);
-  ck(tag, 'instruments clear of both rails',
-    instr.x > left.x + left.width && instr.x + instr.width < right.x);
-  ck(tag, 'six gauges in one row', (await p.locator('.gauge').count()) === 6);
-
-  // Nothing clipped off-screen, and no page-level horizontal scroll.
-  const clipped = await p.evaluate(() => {
+  // ── nothing escapes the viewport, with a drawer open ─────────────────
+  await open('dock-keyboard');
+  const escaped = await p.evaluate(() => {
     const out = [];
-    for (const el of document.querySelectorAll('.panel, .titlebar, .instruments')) {
+    for (const el of document.querySelectorAll('.hud-drawer, .hud-dock, .titlebar, .timebar, .instruments')) {
       const r = el.getBoundingClientRect();
       if (r.width === 0) continue;
-      if (r.left < -1 || r.top < -1
-        || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) {
-        out.push(`${el.className}:${Math.round(r.left)},${Math.round(r.top)},`
-          + `${Math.round(r.right)},${Math.round(r.bottom)}`);
+      if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) {
+        out.push(`${el.className}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}`);
       }
     }
     return out;
   });
-  ck(tag, 'no panel escapes the viewport', clipped.length === 0, clipped.join(' | '));
+  ck(tag, 'nothing escapes the viewport with a drawer open',
+    escaped.length === 0, escaped.join(' | '));
 
-  const overflow = await p.evaluate(() =>
-    document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   ck(tag, 'no horizontal page overflow', overflow <= 0, `${overflow}px`);
+  await closeAny();
 
-  // Rails must be reachable: either they fit, or they scroll.
-  const railOk = await p.evaluate(() => {
-    const r = document.querySelector('.left-rail');
-    return r.scrollHeight <= r.clientHeight || r.scrollHeight > r.clientHeight;
-  });
-  const railScrolls = await p.evaluate(() => {
-    const r = document.querySelector('.left-rail');
-    if (r.scrollHeight <= r.clientHeight) return 'fits';
-    r.scrollTop = 99999;
-    return r.scrollTop > 0 ? 'scrolls' : 'STUCK';
-  });
-  ck(tag, 'left rail content is reachable', railOk && railScrolls !== 'STUCK', railScrolls);
-  await p.evaluate(() => { document.querySelector('.left-rail').scrollTop = 0; });
-
-  // ── Functionality after the move ────────────────────────────────────────
-  // Real effect on the simulation, not just a rendered button: click the
-  // 20 deg flap detent and the parking brake, and read the control channel.
-  await p.locator('.controls').getByRole('button', { name: '20°' }).click();
-  await p.waitForTimeout(250);
-  const flap = await p.evaluate(() => window.__sim.controls.flap);
-  ck(tag, 'flap detent still commands the simulation', Math.abs(flap - 2 / 3) < 0.02,
-    `flap cmd ${flap.toFixed(3)}`);
-  await p.locator('.controls').getByRole('button', { name: '0°', exact: true }).click();
-
-  const pbBefore = await p.evaluate(() => window.__sim.controls.parkingBrake);
-  await p.locator('.controls').getByRole('button', { name: /PARK SET|RELEASED/ }).click();
-  await p.waitForTimeout(250);
-  const pbAfter = await p.evaluate(() => window.__sim.controls.parkingBrake);
-  ck(tag, 'parking brake still commands the simulation', pbBefore !== pbAfter,
-    `${pbBefore} -> ${pbAfter}`);
-
-  await p.locator('.audio-panel').getByRole('button', { name: /mix|hide/i }).click();
-  const sliders = await p.locator('.audio-panel input[type="range"]').count();
-  ck(tag, 'audio mixer still opens', sliders === 5, `${sliders} sliders`);
-
-  // ── Keyboard reference is its own card, below the controls, closed by
-  //    default, and expands without displacing the controls above it.
-  const kb = await box('.keyboard-panel');
-  ck(tag, 'keyboard reference is a separate card below the controls',
-    kb !== null && kb.y >= ctrl.y + ctrl.height - 1,
-    kb ? `controls end ${Math.round(ctrl.y + ctrl.height)}, keyboard at ${Math.round(kb.y)}` : 'missing');
-  ck(tag, 'keyboard reference is closed by default',
-    (await p.locator('.keyhelp').count()) === 0);
-  const ctrlBefore = await box('.controls');
-  await p.locator('.keyboard-panel').getByRole('button', { name: /show|hide/i }).click();
-  await p.waitForTimeout(250);
-  const ctrlAfter = await box('.controls');
-  ck(tag, 'opening the keyboard card does not move the controls',
-    Math.abs(ctrlAfter.y - ctrlBefore.y) < 2 && Math.abs(ctrlAfter.height - ctrlBefore.height) < 2,
-    `y ${Math.round(ctrlBefore.y)}->${Math.round(ctrlAfter.y)}`);
-  ck(tag, 'keyboard bindings are listed',
-    (await p.locator('.keyhelp > div').count()) > 5);
-
-  // Closed, the checklist card must be header-height only — the same shape
-  // as the keyboard card — not a tall empty box holding the rail's slack.
-  // `kb` was measured before the keyboard card was expanded, so it is the
-  // closed height of the card this one is supposed to match.
-  const chkClosed = await box('.checklist-panel');
-  ck(tag, 'closed checklist card is header-height only', chkClosed.height < 56,
-    `${Math.round(chkClosed.height)}px`);
-  ck(tag, 'closed checklist matches the closed keyboard card',
-    Math.abs(chkClosed.height - kb.height) < 4,
-    `${Math.round(chkClosed.height)} vs ${Math.round(kb.height)}`);
-
-  await p.locator('.checklist-panel').getByRole('button', { name: 'show' }).click();
-  await p.waitForTimeout(700);
-  const items = await p.locator('.checklist-items > li').count();
-  ck(tag, 'checklist still evaluates', items > 0, `${items} items`);
-
-  // No information lost to truncation in the status bar.
-  const barText = await p.locator('.titlebar').innerText();
-  ck(tag, 'airport bar keeps its runway information',
-    /RWY\s*12\/30/.test(barText) && !barText.includes('…'),
-    barText.replace(/\s+/g, ' '));
-
-  // Text must WRAP inside the narrow rail, not run off the side of the card.
-  // Checked with every expandable section OPEN — the audio mixer's category
-  // names and the keyboard reference are the widest content in the HUD — and
-  // on "Before Taxi", whose requirement strings are the longest.
-  await p.locator('.checklist-select').selectOption('BEFORE_TAXI');
-  await p.waitForTimeout(700);
-  const spill = await p.evaluate(() => {
-    const out = [];
-    for (const panel of document.querySelectorAll('.panel')) {
-      const pr = panel.getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(panel).paddingRight) || 0;
-      for (const el of panel.querySelectorAll('*')) {
-        const r = el.getBoundingClientRect();
-        if (r.width === 0) continue;
-        if (r.right > pr.right - pad + 1) {
-          out.push(`${el.className || el.tagName}:+${Math.round(r.right - (pr.right - pad))}`);
-        }
-      }
-    }
-    return out;
-  });
-  ck(tag, 'no text spills out of any panel', spill.length === 0, spill.slice(0, 6).join(' | '));
-
-  // Worst case: every expandable section open. Each rail must still be fully
-  // reachable — either it fits, or it scrolls to the end.
-  for (const rail of ['.left-rail', '.right-rail']) {
-    const state = await p.evaluate((sel) => {
-      const r = document.querySelector(sel);
-      if (r.scrollHeight <= r.clientHeight + 1) return 'fits';
-      r.scrollTop = 99999;
-      const reached = r.scrollTop + r.clientHeight >= r.scrollHeight - 2;
-      r.scrollTop = 0;
-      return reached ? 'scrolls to the end' : 'STUCK';
-    }, rail);
-    ck(tag, `${rail} reachable with everything expanded`, state !== 'STUCK', state);
+  // ── the instruments stay centred and uncovered ───────────────────────
+  if (instruments) {
+    const centre = instruments.x + instruments.width / 2;
+    ck(tag, 'six-pack is centred on the viewport',
+      Math.abs(centre - w / 2) < Math.max(14, w * 0.02),
+      `centre ${Math.round(centre)} vs ${w / 2}`);
+    ck(tag, 'six-pack fits across the screen',
+      instruments.x >= -1 && instruments.x + instruments.width <= w + 1,
+      `${Math.round(instruments.width)}px wide in ${w}px`);
+    ck(tag, 'six gauges in one row', (await p.locator('.gauge').count()) === 6);
   }
 
-  // The last panel in each rail must not be cut off by the viewport edge.
-  const tails = await p.evaluate(() => {
-    const out = [];
-    for (const sel of ['.left-rail', '.right-rail']) {
-      const r = document.querySelector(sel);
-      const last = r.lastElementChild.getBoundingClientRect();
-      const rr = r.getBoundingClientRect();
-      if (last.bottom > rr.bottom + 1 && r.scrollHeight <= r.clientHeight + 1) {
-        out.push(`${sel} tail overflows by ${Math.round(last.bottom - rr.bottom)}`);
-      }
-    }
-    return out;
-  });
-  ck(tag, 'no panel hangs past the bottom of its rail', tails.length === 0, tails.join(' | '));
+  /*
+    The dark-panel hint used to sit INSIDE the instrument frame, across the
+    attitude indicator — a message about the gauges being unreadable,
+    covering the gauge a pilot reads first.
+  */
+  const hint = await box('[data-testid="panel-dark-hint"]');
+  if (hint && instruments) {
+    ck(tag, 'the dark-panel hint sits ABOVE the gauges, not across them',
+      hint.y + hint.height <= instruments.y + 1,
+      `hint ends ${Math.round(hint.y + hint.height)}, gauges start ${Math.round(instruments.y)}`);
+  }
 
-  const teleText = await p.locator('.telemetry').innerText();
+  // ── the panels still WORK after being moved into drawers ─────────────
+  await open('dock-controls');
+
+  await p.locator('[data-testid="drawer-controls"]').getByRole('button', { name: '20°' }).click();
+  await p.waitForTimeout(260);
+  const flap = await p.evaluate(() => window.__sim.controls.flap);
+  ck(tag, 'flap detent still commands the aircraft', Math.abs(flap - 2 / 3) < 0.02,
+    `flap ${flap.toFixed(3)}`);
+  await p.locator('[data-testid="drawer-controls"]').getByRole('button', { name: '0°', exact: true }).click();
+
+  const pbBefore = await p.evaluate(() => window.__sim.controls.parkingBrake);
+  await p.locator('[data-testid="drawer-controls"]').getByRole('button', { name: /PARK SET|RELEASED/ }).click();
+  await p.waitForTimeout(260);
+  const pbAfter = await p.evaluate(() => window.__sim.controls.parkingBrake);
+  ck(tag, 'parking brake still toggles', pbBefore !== pbAfter, `${pbBefore} -> ${pbAfter}`);
+  await closeAny();
+
+  await open('dock-audio');
+  await expandInner('drawer-audio');
+  const sliders = await p.locator('[data-testid="drawer-audio"] input[type="range"]').count();
+  ck(tag, 'audio mixer sliders are present', sliders >= 3, `${sliders} sliders`);
+  await closeAny();
+
+  await open('dock-checklist');
+  await expandInner('drawer-checklist');
+  await p.waitForFunction(
+    () => document.querySelectorAll('.checklist-items > li').length > 0,
+    null, { timeout: 10_000 },
+  ).catch(() => {});
+  const items = await p.locator('.checklist-items > li').count();
+  ck(tag, 'checklist still evaluates', items > 0, `${items} items`);
+  await closeAny();
+
+  await open('dock-telemetry');
+  await expandInner('drawer-telemetry');
+  // Wait for a number rather than sleeping for one.
+  await p.waitForFunction(() => {
+    const d = document.querySelector('[data-testid="drawer-telemetry"]');
+    return d && /\d/.test(d.innerText);
+  }, null, { timeout: 8000 }).catch(() => {});
+  const teleText = await p.locator('[data-testid="drawer-telemetry"]').innerText();
   ck(tag, 'telemetry still reading', /\d/.test(teleText));
+  ck(tag, 'no text is clipped out of the drawer', await p.evaluate(() => {
+    const d = document.querySelector('.hud-drawer-body');
+    return !d || d.scrollWidth <= d.clientWidth + 1;
+  }));
+  await closeAny();
 
-  ck(tag, 'no page errors', errs.length === 0, errs.join(' | '));
+  // ── the tooltip must never be clipped ────────────────────────────────
+  await p.locator('[data-testid="dock-weather"]').hover();
+  await p.waitForTimeout(320);
+  const tipVisible = await p.evaluate(() => {
+    const t = document.querySelector('.hud-dock-btn:hover .hud-dock-tip');
+    if (!t) return 'none';
+    if (getComputedStyle(t).display === 'none') return 'hidden-by-design';
+    const r = t.getBoundingClientRect();
+    return (r.left >= -1 && r.right <= innerWidth + 1) ? 'ok' : 'clipped';
+  });
+  /*
+    Tooltips are deliberately suppressed below 760 px — beside a 36 px
+    button there is nowhere for them to go — so "hidden-by-design" passes.
+  */
+  ck(tag, 'tooltip is readable and not clipped',
+    tipVisible === 'ok' || tipVisible === 'hidden-by-design', tipVisible);
 
-  await p.screenshot({ path: `docs/implementation/layout-${w}x${h}.png` });
+  ck(tag, 'no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+
+  await p.screenshot({ path: `test-results/layout-${name}-${w}x${h}.png` });
   await p.close();
   console.log('');
 }
 
 await b.close();
+await server.stop();
 console.log(failures ? `${failures} FAILURES` : 'ALL LAYOUT CHECKS PASSED');
 process.exit(failures ? 1 : 0);

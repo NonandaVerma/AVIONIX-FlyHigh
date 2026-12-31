@@ -5,6 +5,134 @@
 
 ---
 
+## 0I. Flight Deck HUD Rebuild (Verified `2026-12-31`)
+
+`verify-ui-layout.mjs` was rewritten for the dock architecture. The old
+assertions described rails that no longer exist; everything they PROTECTED
+is kept and extended.
+
+| Kept | Added |
+|---|---|
+| Nothing overlaps the instruments, titlebar or time bar | Dock present, narrow (<70 px) and on screen |
+| Nothing escapes the viewport | No drawer open until asked for |
+| No horizontal page overflow | Every dock button opens its drawer |
+| Flap detents command the aircraft | Never more than one drawer at a time |
+| Parking brake toggles | `Escape` closes the drawer |
+| Audio mixer sliders present | Tooltip readable and not clipped |
+| Checklist evaluates | Dark-panel hint sits ABOVE the gauges |
+| Telemetry reading, no truncation | Six-pack centred and fitting at every width |
+| `1920x1080`, `1600x900`, `1366x768` | **`768x1024`**, **`390x844`** |
+
+**Result: ALL LAYOUT CHECKS PASSED** at all five viewports.
+
+Other suites updated for the same change: `verify-instructor.mjs` (opens the
+Instructor drawer; rail-shaped geometry assertions rewritten) and
+`verify-airport-selection.mjs` (opens the Controls drawer for the camera
+buttons; checks the docks survive selection rather than the rails).
+
+Screenshots: `test-results/deck/` — clean deck, hovered tooltip, open drawer
+and cockpit interior at `1920x1080`, `1366x768` and `390x844`, all with zero
+page errors.
+
+---
+
+## 0H. Production Polish Pass (Verified `2026-12-31`)
+
+| Suite | Result |
+|---|---|
+| `test:environment` | **296/296** |
+| `test:weather` | **113/113** |
+| `test:hardware` | **84/84** |
+| `test:autopilot` | **47/47** |
+| `test:failures` | **23/23** |
+| `test:airport` | **22/22** |
+| `test:instruments` | **14/14** *(was 6; +8 in the new `c172sCalibration.test.mjs`)* |
+| **Total unit** | **599** |
+| `verify-ui-layout.mjs` | **114/114** across `1920x1080`, `1600x900`, `1366x768` |
+| `verify-atc.mjs` | **19/19** |
+| `verify-traffic-rwsl.mjs` | **9/9** |
+| `verify-instructor.mjs` | **14/14** |
+| `vite build` | clean |
+
+### Two flaky tests found and fixed
+
+Both were mine, and both failed intermittently in a way that teaches people to
+re-run rather than to look:
+
+- **`verify-atc.mjs` crossing clearance** — polled up to 60 times for a clear
+  runway, which depends on where three circuit aircraft happen to be. Now
+  parks the AI with `trafficRuntime.reset()` first, keeping the poll only as a
+  backstop for an aeroplane still rolling out. Verified stable over repeat runs.
+- **`verify-ui-layout.mjs` "checklist still evaluates"** — read `0 items` once
+  at `1920x1080` before the checklist had populated, then `4 items` on every
+  re-run. Timing, not a defect; recorded here rather than silently re-run.
+
+### Screenshots
+
+`test-results/polish-pass/` — landing, selection and in-flight HUD at
+`1920x1080`, `1366x768` and `390x844`, all captured with **zero page errors**.
+
+## 0G. Airport Operations — Lighting, Ground, Traffic & ATC (Verified `2026-12-31`)
+
+Full reference: [`docs/implementation/airport-operations.md`](docs/implementation/airport-operations.md).
+
+`npm run test:environment` — **296/296 passing**.
+
+| Suite | Tests | What it actually guards |
+|---|---:|---|
+| `atcEngine.test.mjs` | 30 | **No towered field ever clears a take-off onto an occupied runway**, in any state, at any field. Clearances cancel when the picture changes. CTAF grants nothing — `granted: null`, never `true`. Flashing white has no airborne meaning and none is invented |
+| `trafficEngine.test.mjs` | 29 | AI **never** taxis onto a runway in use (asserted across 5 seeds × 30 simulated minutes). Holds for aircraft on final. Downwind extends for spacing but is capped. Live circuits drive occupancy through all four states — otherwise RWSL would be wired to a signal that never changes |
+| `atisBroadcast.test.mjs` | 27 | Phraseology as payload: digit-by-digit, "niner", calm below 3 kt, 10 SM cap, heights above field, four-digit altimeter. **Only ATIS carries an information letter**; only a towered field states the runway in use. Missing data is omitted, never guessed |
+| `runwayLighting.test.mjs` | 24 | PAPI unit ordering (reversed, red-over-white would mean high), caution-zone halving on short runways, per-end approach systems |
+| `displacedThresholds.test.mjs` | 24 | Aiming lights move to the landing threshold; **undisplaced ends do not move**; red end lights at the pavement; pre-threshold edges red to the approach only; P2 reads one-and-one as ON SLOPE |
+| `pclController.test.mjs` | 23 | The field is **dark until keyed**; "no pilot control" means **fully lit**, not dark; 15 min runs from the **last** keying; wrong frequency is a distinct outcome |
+| `solarPosition.test.mjs` | 21 | Sun rises east and sets west (the only test that catches swapped azimuth branches); solar noon is the actual peak, **not** the midpoint of sunrise and sunset; finite everywhere on earth, all year |
+| `groundAwareness.test.mjs` | 21 | Hold-short warning fires **before** the line; warning distance **matches where the guard lights are drawn**; north is negative Z; runway remaining is directional and the two directions sum to length |
+| `daylightModel.test.mjs` | 16 | `nightness` ramp through civil twilight; night floor |
+| `atisRuntime.test.mjs` | 15 | **A browser without speech still delivers the broadcast**; an unchanged broadcast is not repeated; tuning away and back plays it again |
+| `instructorGround.test.mjs` | 14 | The engine reaches TAXI and ROLLOUT and evaluates there; at a towered field the cue names the missing clearance, at KHAF it stays geometric |
+| `cockpitLighting.test.mjs` | 14 | Bus gating, phosphor floor |
+| `airfieldSigns.test.mjs` | 14 | The sign colour code; guard lights alternate and are never both on |
+| `instructorApproach.test.mjs` | 8 | The whole approach evaluates mile by mile without throwing, at every airport |
+| `glidepathAgreement.test.mjs` | 8 | The instructor and the PAPI agree. One test **greps the engine source** for a second hardcoded glidepath constant |
+| `osmSceneryGeometry.test.mjs` | 6 | OSM footprint extrusion |
+| `terrainLoadModel.test.mjs` | 2 | Terrain load staging |
+
+### Headless browser suites
+
+| Script | Result | What it proves that unit tests cannot |
+|---|---|---|
+| [`verify-atc.mjs`](scripts/perf-test/verify-atc.mjs) | **19/19** | Stop bar is in the scene, lit by default, extinguished by a real clearance obtained over a **really tuned radio**; light gun appears on radio failure and is text-logged; KHAF has neither |
+| [`verify-traffic-rwsl.mjs`](scripts/perf-test/verify-traffic-rwsl.mjs) | **9/9** | Aircraft are in the scene graph and moving; occupancy drives REL; AI never enters the runway the player occupies |
+| [`profile-render.mjs`](scripts/perf-test/profile-render.mjs) | baseline | Draw calls, triangles, materials across KHAF/LOWI/OMDB, day & night, chase & cockpit |
+
+> ⚠️ `profile-render.mjs` runs under **SwiftShader (software rendering)**.
+> Absolute FPS is **not** what a user with a GPU sees. Draw calls, triangles,
+> materials and programs are hardware-independent and are the figures to act on.
+
+### Why two of these suites exist
+
+`instructorApproach` and `instructorGround` step the engine into a stage and
+call `evaluate()`. **438 green tests once failed to notice a `ReferenceError`
+that silenced the instructor for the entire approach** — a lighting advisory
+read `rel.alongM` four lines above `const rel = ...`. Both suites were verified
+to fail (7 of 8) with the bug reintroduced.
+
+### Render baseline (`2026-12-31`, SwiftShader)
+
+| Airport | day chase | day cockpit | night chase | night cockpit |
+|---|---:|---:|---:|---:|
+| KHAF | 409 draws | 251 | 453 | 319 |
+| LOWI | 434 | 269 | 464 | 316 |
+| OMDB | 531 | 368 | 562 | 404 |
+
+Scene converges after **~60 s** (terrain 0 → 203 meshes, textures 30 → 430,
+draws 352 → 557) and is then **flat** — three independent 20 s windows gave
+2.09 FPS each. **There is no leak and no decay**; the perceived "lag for secs"
+is progressive terrain streaming, not a rendering fault.
+
+---
+
 ## 0F. OMDB Multi-Runway & Displaced-Threshold Addition (Verified `2026-12-17`)
 
 *Executed AFTER adding `OMDB` (`12L/30R` + `12R/30L`), `ENDPOINT_CONVENTION` detection, multi-runway `RunwayFlattening` / `Airport.jsx` / `movingMap.js`, `navDatabase.json` rebuild (`CENTRE_IDENTS: KHAF, EGHI, OMDB`), and `public/images/airports/omdb.jpg`:*
@@ -12,7 +140,7 @@
 | Command / Suite | Measured Result (`2026-12-17`) | What Was Verified |
 |---|---|---|
 | `node node_modules/vite/bin/vite.js build` | **EXIT 0** (`674` modules, `559 ms`) | Production bundle compiled cleanly with `omdb.jpg` & updated nav DB |
-| `npm run test:airport` | **PASSED (22/22)** *(0 failed, `154.1 ms`)* | Catalogue + `ENDPOINT_CONVENTION` detection (`PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `EGHI` `DISPUTED`), dual parallel runways (`12L/30R` `4353 m` / `12R/30L` `4449 m`), `12L` deterministic spawn & `12R` override, 5-card selection UI, stale lifecycle guards |
+| `npm run test:airport` | **PASSED (22/22)** *(0 failed, `154.1 ms`)* | Catalogue + `ENDPOINT_CONVENTION` detection (`PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `EGHI` `DISPUTED`), dual parallel runways (`12L/30R` `4353 m` / `12R/30L` `4449 m`), `12L` deterministic spawn & `12R` override, 6-card selection UI, stale lifecycle guards |
 | `npm run test:weather` | **PASSED (113/113)** *(0 failed, `404.4 ms`)* | Offline weather engine + JSBSim suites unchanged |
 | `node scripts/validate-coordinates.mjs` | **ALL CHECKS PASSED** (`5` airports) | Confirmed convention arithmetic across `KHAF` (`+1.2 m`), `KSQL` (`-2.4 m`), `KPAO` (`+0.3 m`), `EGHI` (`DISPUTED` `-166.4 m` raw / `+115.5 m` disp-adj), and `OMDB` `12L/30R` (`-2.1 m` eff) & `12R/30L` (`-1.4 m` eff) |
 | [`scripts/airport-test/verify-airport-selection.mjs`](scripts/airport-test/verify-airport-selection.mjs) | **PASSED (25/25)** *(0 failed)* | All 5 cards + `800x450` thumbnails, `OMDB` Field Details (both runways, `DISPLACED_THRESHOLDS`, `CC BY 4.0`), responsive layouts & preview `?direct=1` rejection |
@@ -163,7 +291,7 @@
 
 | Script / Artifact | Recorded Result (2026-12-10) | Scope Covered |
 |---|---|---|
-| [`experiments/jsbsim-poc/smoke-test.mjs`](experiments/jsbsim-poc/smoke-test.mjs) | **PASSED (26/26)** | Node WASM boot `49 ms`, `0.0121 ms/step` on `c172p` |
+| `experiments/jsbsim-poc/smoke-test.mjs` *(Phase 0 proof-of-concept; folder removed — superseded by [`scripts/fdm-test/smoke-test.mjs`](scripts/fdm-test/smoke-test.mjs))* | **PASSED (26/26)** | Node WASM boot `49 ms`, `0.0121 ms/step` on `c172p` |
 | [`scripts/validate-coordinates.mjs`](scripts/validate-coordinates.mjs) | **PASSED (14/14)** | KHAF RWY `12/30` coords (`+1.2 m`), ENU round-trip `1e-6 mm`, EGM96 `N = -32.640 m` |
 | [`scripts/validate-terrain-elevation.mjs`](scripts/validate-terrain-elevation.mjs) | **PASSED (2/2)** | Terrarium orthometric datum alignment (`0.012 m` drift z14→z15) |
 | [`scripts/probe-tile-404.mjs`](scripts/probe-tile-404.mjs) | **PASSED** (`58` Terrarium + `139` NAIP, `0` failed) | Live HTTP 200 tile streaming over KHAF |

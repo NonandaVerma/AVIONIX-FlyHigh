@@ -15,7 +15,7 @@ await p.waitForFunction(()=>window.__sim?.ready===true,null,{timeout:60000});
 await p.waitForTimeout(1200);
 await p.getByText('cockpit',{exact:true}).click();
 await p.waitForTimeout(1800);
-await p.screenshot({path:'docs/implementation/shot-cockpit.png'});
+await p.screenshot({path:'test-results/shot-cockpit.png'});
 
 // head-look left via drag on the canvas
 const box = await p.locator('canvas').first().boundingBox();
@@ -24,6 +24,6 @@ await p.mouse.down();
 await p.mouse.move(box.x+box.width*0.5+330, box.y+box.height*0.45, {steps:14});
 await p.mouse.up();
 await p.waitForTimeout(900);
-await p.screenshot({path:'docs/implementation/shot-lookleft.png'});
+await p.screenshot({path:'test-results/shot-lookleft.png'});
 console.log('errors:', errs.length? errs.slice(0,4).join(' | ') : 'none');
 await b.close();

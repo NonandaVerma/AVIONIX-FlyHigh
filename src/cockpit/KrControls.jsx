@@ -22,10 +22,11 @@ import { useRef, useEffect } from 'react';
 import { useThree, useFrame } from '@react-three/fiber';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { useSimStore } from '../store/useSimStore.js';
-import { COCKPIT_CONTROLS, runStartSequence } from './controlBindings.js';
+import { COCKPIT_CONTROLS } from './controlBindings.js';
 import { clamp } from '../utils/units.js';
 import { dragState } from './dragState.js';
 import { claimAxis, releaseAxis, holdsAxis } from '../controls/axisOwnership.js';
+import { setControl as writeControl, engageStarter, releaseStarter } from '../controls/aircraftControls.js';
 
 /**
  * Measured positions of the grabbable parts, model units.
@@ -125,6 +126,68 @@ function ClickGrab({ at, r, onClick }) {
   );
 }
 
+/**
+ * A grab you HOLD rather than click.
+ *
+ * ── WHY THE IGNITION KEY IS NOT A BUTTON ──
+ * A 172's ignition key is spring-loaded out of START. You turn it against
+ * the spring, the starter cranks for as long as you hold it, and you let go
+ * the moment the engine catches. Holding it after the engine is running
+ * grinds the starter; letting go too early leaves it unstarted.
+ *
+ * The 3D key used to fire `runStartSequence()` — the automated macro behind
+ * the HUD's START button — so the one control in the cockpit that models
+ * that judgement instead removed it. The keyboard had it right all along
+ * (`I` is a hold key); the 3D key did not.
+ *
+ * The macro is still there on the HUD button, for anyone who wants the
+ * aeroplane running without the ceremony. This is the ceremony.
+ */
+function HoldGrab({ at, r, onPress, onRelease }) {
+  const { gl } = useThree();
+  const held = useRef(false);
+
+  useEffect(() => {
+    /*
+      Released on the WINDOW, not on the mesh. A pointer that leaves the
+      sphere mid-crank would otherwise never fire `pointerup`, and the
+      starter would keep turning with nothing holding it.
+    */
+    const up = () => {
+      if (!held.current) return;
+      held.current = false;
+      onRelease();
+      gl.domElement.style.cursor = 'auto';
+    };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    window.addEventListener('blur', up);
+    return () => {
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      window.removeEventListener('blur', up);
+      if (held.current) { held.current = false; onRelease(); }
+    };
+  }, [gl, onRelease]);
+
+  return (
+    <mesh
+      position={at}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (held.current) return;
+        held.current = true;
+        onPress();
+      }}
+      onPointerOver={(e) => { e.stopPropagation(); gl.domElement.style.cursor = 'grab'; }}
+      onPointerOut={() => { if (!dragState.active && !held.current) gl.domElement.style.cursor = 'auto'; }}
+    >
+      <sphereGeometry args={[r, 10, 8]} />
+      {GHOST}
+    </mesh>
+  );
+}
+
 /* ──────────────────────────────── yoke ───────────────────────────────── */
 
 /**
@@ -212,14 +275,25 @@ export function KrControls({ parts }) {
         {...GRABS.parkingBrake}
         onClick={() => {
           const next = useSimStore.getState().controls.parkingBrake ? 0 : 1;
-          setControl('parkingBrake', next);
-          simulation.setControls({ parkingBrake: next });
+          /*
+            Through the single writer, not around it. The 3D lever and the
+            HUD switch must take the same path or they can disagree about
+            what the brake is set to.
+          */
+          writeControl('parkingBrake', next);
         }}
       />
 
-      {/* Ignition key — the same start sequence the HUD button runs, so there
-          is one engine-start path and not two that can disagree. */}
-      <ClickGrab {...GRABS.ignition} onClick={() => runStartSequence()} />
+      {/*
+        Ignition key — HELD to crank, exactly as the real one is and exactly
+        as the `I` key already was. The HUD's START button keeps the
+        automated sequence for anyone who wants it.
+      */}
+      <HoldGrab
+        {...GRABS.ignition}
+        onPress={engageStarter}
+        onRelease={releaseStarter}
+      />
     </>
   );
 }

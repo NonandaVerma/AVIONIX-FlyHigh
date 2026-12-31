@@ -7,13 +7,17 @@
  * airport) so terminals, hangars, control towers, aprons, and taxiways render
  * smoothly without runtime Overpass fetches.
  */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { AirportNightLights } from './AirportNightLights.jsx';
 import { AirfieldSigns } from './AirfieldSigns.jsx';
 import { getOsmAirportScenery } from './osmScenery.js';
 import { buildOsmSceneryGeometries } from './osmSceneryGeometry.js';
 import { OsmRegionalScenery } from './OsmRegionalScenery.jsx';
 import * as THREE from 'three';
+import { lampTexture } from './lightSprites.js';
+import { weather } from '../weather/weatherRuntime.js';
+import { nightnessNow } from './nightness.js';
 
 const CONCRETE = '#6e6f6b';
 const OSM_PAVEMENT = '#595b58';
@@ -41,7 +45,44 @@ function Hangar({ position, rotation = 0, width = 26, depth = 18, height = 7 }) 
   );
 }
 
+/**
+ * The windsock, lit at night.
+ *
+ * ── WHY IT HAS TO BE LIT ──
+ * At a field with no tower and no ATIS, the windsock is the ONLY source of
+ * wind information a pilot has, and the wind decides which runway they land
+ * on. An unlit sock at a night-usable airport is not a cosmetic omission: it
+ * removes the one instrument that answers "which way do I land?" at exactly
+ * the time of day the question is hardest.
+ *
+ * So the standard requires it to be either internally lit or floodlit. This
+ * is floodlit — a downward lamp on the mast — which is the commoner
+ * arrangement at a GA field and the cheaper one to render, since it needs one
+ * sprite and one light rather than a second material on the sock.
+ */
 function Windsock({ position }) {
+  const lampRef = useRef();
+  const glowRef = useRef();
+
+  useFrame(() => {
+    const n = nightnessNow();
+
+    /*
+      Unlike the runway lighting, this does NOT wait on the pilot. A windsock
+      floodlight is on a photocell or a dusk timer, independent of the
+      pilot-controlled circuit — which is the point: you need to read the wind
+      BEFORE you decide which runway to key the lights for.
+    */
+    if (lampRef.current) {
+      lampRef.current.intensity = n * 9;
+      lampRef.current.visible = n > 0.02;
+    }
+    if (glowRef.current) {
+      glowRef.current.material.opacity = n * 0.8;
+      glowRef.current.visible = n > 0.02;
+    }
+  });
+
   return (
     <group position={position}>
       <mesh position={[0, 2, 0]} castShadow>
@@ -52,6 +93,27 @@ function Windsock({ position }) {
         <coneGeometry args={[0.32, 1.8, 10, 1, true]} />
         <meshStandardMaterial color="#e2622b" side={THREE.DoubleSide} roughness={0.9} />
       </mesh>
+
+      {/* The floodlight itself: a lamp above the sock, pointing down at it. */}
+      <pointLight
+        ref={lampRef}
+        position={[0, 4.6, 0]}
+        distance={14}
+        decay={2}
+        color="#fff0d0"
+        intensity={0}
+      />
+      <sprite ref={glowRef} position={[0, 4.6, 0]} scale={[0.5, 0.5, 0.5]}>
+        <spriteMaterial
+          map={lampTexture()}
+          color="#fff0d0"
+          transparent
+          opacity={0}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          toneMapped={false}
+        />
+      </sprite>
     </group>
   );
 }

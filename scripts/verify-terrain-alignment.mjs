@@ -116,7 +116,7 @@ if (west !== null && east !== null) {
 
 check('No unexpected console errors', errs.length === 0, errs.slice(0, 3).join(' | ') || 'none');
 
-await p.screenshot({ path: 'docs/implementation/terrain-aligned.png' });
+await p.screenshot({ path: 'test-results/terrain-aligned.png' });
 console.log(`\n${fails === 0 ? 'TERRAIN ALIGNMENT VERIFIED' : fails + ' CHECK(S) FAILED'}`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

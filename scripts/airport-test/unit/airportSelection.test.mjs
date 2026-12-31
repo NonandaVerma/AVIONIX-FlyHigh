@@ -133,4 +133,10 @@ test('useSimStore maintains single ICAO selection state and resolves via getAirp
   const confirmed = useSimStore.getState().confirmAirport();
   assert.equal(confirmed, getAirport('EGHI'));
   assert.equal(useSimStore.getState().confirmedAirportIcao, 'EGHI');
+  assert.equal(useSimStore.getState().landingOpen, false);
+
+  useSimStore.getState().openLanding();
+  assert.equal(useSimStore.getState().landingOpen, true);
+  useSimStore.getState().enterAirportSelection();
+  assert.equal(useSimStore.getState().landingOpen, false);
 });

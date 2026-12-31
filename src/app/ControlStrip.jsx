@@ -19,6 +19,7 @@ import { AxisControl } from './AxisControl.jsx';
 const FLAP_DETENTS = [0, 1 / 3, 2 / 3, 1];
 
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { setControl as writeControl } from '../controls/aircraftControls.js';
 
 /**
  * The light switches, in the order a pilot works through them.
@@ -69,10 +70,19 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const push = (key, value) => {
-    setControl(key, value);
-    simulation.setControls({ [key]: value });
-  };
+  /*
+    THE SINGLE WRITER.
+
+    This used to call the store's `setControl` and `simulation.setControls`
+    separately — a hand-rolled copy of what `aircraftControls.setControls`
+    already does, and one that would silently diverge the moment the real
+    writer gained a step the copy did not have (axis ownership, mirrored-key
+    filtering, clamping).
+
+    `aircraftControls` is the only thing that may change an aircraft control
+    anywhere in the application. This panel is not an exception to that.
+  */
+  const push = (key, value) => writeControl(key, value);
 
   /**
    * Hand keyboard focus back to the document after using a panel control.

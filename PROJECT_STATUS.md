@@ -15,19 +15,125 @@
 | **3D Airframe & Cockpit Asset** | `public/models/aircraft/cessna-172/cessna_172kr_with_cockpit_ver_iii.glb` (`KrAircraftModel.jsx`, `KrCockpit.jsx`); original `plane.glb` and `cockpit.glb` are deleted |
 | **Avionics Target** | Original G1000-style PFD/MFD + 3 standby dials (`glassDisplays.js`, `movingMap.js`, `sixPack.js`); **no proprietary Garmin software, firmware, or artwork** |
 | **Authoritative Physics** | **JSBSim (`@0x62/jsbsim-wasm`)** running at **120 Hz** inside dedicated Web Worker (`src/simulation/workers/fdm.worker.js`) |
-| **Test Airport & Scenery** | Opens on the **Phase C.1 Light-Theme Airport Selection Screen** (`AirportSelectionScreen.jsx`) presenting 5 validated airfields (`KHAF`, `KSQL`, `KPAO`, `EGHI`, and multi-runway `OMDB`), reusable **in-session** via `.titlebar` `CHANGE AIRPORT` without page reload (`loadGeneration` + JSBSim worker `relocate` + `TilesRenderer` key disposal). Selecting an airport initialises its **Phase D** local ENU frame, Terrarium DEM, endpoint-derived multi-runway geometry (`runwayGeometry.js` detecting `PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `DISPUTED` conventions), runway-aligned JSBSim spawn (`spawnConfig.js` + `spawnPosition.js`, defaulting deterministically to `12L` at `OMDB`), active-airport MFD moving map (`movingMap.js` drawing all runways), field-elevation-relative Instructor circuit (`patternRoute.js`), multi-runway `displacementMap` flattening (`-0.15 m`), and coverage-based aerial imagery (`USGS NAIP` `~1 m` inside CONUS; `EOX Sentinel-2 Cloudless 2016` `~10 m` `CC BY 4.0` outside CONUS, or shaded terrain-only fallback). At large hubs such as `OMDB`, operating a C172S is for familiarisation only (no ATC/traffic/gate ops; taxiways, aprons & terminals are procedural placeholders). |
-| **Current Build (`dist/`)** | Current as of `2026-12-17` (`vite build`, 674 modules transformed in 559 ms) |
+| **Test Airport & Scenery** | Opens on the **Phase C.1 Light-Theme Airport Selection Screen** (`AirportSelectionScreen.jsx`) presenting **6** validated airfields (`KHAF`, `KSQL`, `KPAO`, `EGHI`, `LOWI`, and multi-runway `OMDB`), reusable **in-session** via `.titlebar` `CHANGE AIRPORT` without page reload (`loadGeneration` + JSBSim worker `relocate` + `TilesRenderer` key disposal). Selecting an airport initialises its **Phase D** local ENU frame, Terrarium DEM, endpoint-derived multi-runway geometry (`runwayGeometry.js` detecting `PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `DISPUTED` conventions), runway-aligned JSBSim spawn (`spawnConfig.js` + `spawnPosition.js`, defaulting deterministically to `12L` at `OMDB`), active-airport MFD moving map (`movingMap.js` drawing all runways), field-elevation-relative Instructor circuit (`patternRoute.js`), multi-runway `displacementMap` flattening (`-0.15 m`), and coverage-based aerial imagery (`USGS NAIP` `~1 m` inside CONUS; `EOX Sentinel-2 Cloudless 2016` `~10 m` `CC BY 4.0` outside CONUS, or shaded terrain-only fallback). At large hubs such as `OMDB`, operating a C172S is for familiarisation only. **(Updated `2026-12-31`: virtual ATC and AI circuit traffic now exist — see the Airport Operations section below. Gate operations and taxi routing still do not; aprons and terminals remain procedural placeholders.)** |
+| **Current Build (`dist/`)** | Current as of `2026-12-31` (`vite build`, clean) |
 
 ---
 
-## 2. Technology Stack
+### Airport Operations (added `2026-12-30` / `2026-12-31`)
 
-- **UI & State:** React 19 (`react`, `react-dom`), JavaScript (ES modules — no TypeScript), Vite 8, Zustand 5 (discrete events & UI toggles only; zero continuous telemetry in React state)
-- **3D & Animation:** Three.js (`three` 0.187), React Three Fiber 9 (`@react-three/fiber`), Drei 10 (`@react-three/drei`), GSAP 3
-- **Geospatial:** `3d-tiles-renderer` 0.5.4 (NASA-AMMOS, Apache-2.0) via its R3F bindings, reading **AWS Terrarium** elevation tiles (open data, keyless) with **USGS NAIP** imagery inside CONUS (public domain, keyless, `~1 m`) and **EOX Sentinel-2 cloudless 2016** (`s2cloudless_3857`, `CC BY 4.0`, keyless, `~10 m` — coarser outside CONUS, not photorealistic) elsewhere, plus shaded terrain-only fallback. **There is no CesiumJS and no Cesium ion in this project** — Cesium was evaluated and rejected in Phase 0 on technical grounds (two renderers cannot occlude one another; incompatible depth strategies). Only Cesium's open *data formats* are used, and those need no Cesium runtime. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) §1 invariant 5.
-- **Physics & Audio:** `@0x62/jsbsim-wasm` (`fdm.worker.js` Web Worker), Web Audio API procedural synthesis (`audioManager.js`, zero external sound assets)
-- **Weather Data:** Open-Meteo (NOAA GFS / HRRR / DWD ICON output served as point JSON - keyless, CORS-enabled, **free tier non-commercial**) and the NOAA Aviation Weather Center (METAR / TAF / SIGMET - US Government public domain, keyless, reached through a Vite proxy - dev and preview alike - because the service sends no CORS header). **No new npm dependency was added for weather.**
-- **Automated Verification:** Playwright (`playwright-core` 1.65) + Chromium
+A complete airport-operations layer now sits on top of the weather and terrain
+engines. Reference: [`docs/implementation/airport-operations.md`](docs/implementation/airport-operations.md).
+
+| Capability | State |
+|---|---|
+| **Day/night cycle** from real location and real time (NOAA solar algorithm, computed locally, no API) | `IMPLEMENTED` |
+| **Runway & approach lighting** to published standards, per-runway installed equipment with provenance | `IMPLEMENTED` |
+| **Displaced thresholds** — aiming lights at the landing threshold, pavement lights at the concrete | `IMPLEMENTED` (4 of 6 fields affected; OMDB 12R by 715 m) |
+| **Pilot-controlled lighting** — 3/5/7 mic clicks, 15-minute timeout, filament inertia | `IMPLEMENTED` |
+| **Airfield signage & runway guard lights** | `IMPLEMENTED` |
+| **Ground awareness** — surface, taxiway, holding positions, directional runway remaining | `IMPLEMENTED` |
+| **ATIS / AWOS** — spoken and text, with the towered/non-towered distinction modelled | `IMPLEMENTED` |
+| **AI circuit traffic** — kinematic, self-separating, seeded | `IMPLEMENTED` (primary runway only) |
+| **Runway occupancy & RWSL** (REL / THL) | `IMPLEMENTED` |
+| **Virtual ATC** — clearances gated on live occupancy, cancelled when the picture changes | `IMPLEMENTED` (towered fields) |
+| **CTAF self-announcement** — no controller, no clearance, `granted: null` | `IMPLEMENTED` (GA fields) |
+| **ATC stop bars** — lit by default, extinguished by clearance | `IMPLEMENTED` |
+| **Tower light-gun** — all six signals, air and ground meanings, always text-logged | `IMPLEMENTED` |
+| **Instructor integration** — reads the real PAPI, warns on dark runways, hold-short and clearance state | `IMPLEMENTED` |
+| **ATC transcript UI** — transcript, frequency, clearance, light-gun banner and a CALL ATC button, in the merged `AIRFIELD` card | `IMPLEMENTED` |
+
+**New keys:** `Enter` keys the mic (3/5/7× for runway lights) ·
+`Shift + Enter` calls ATC or self-announces on the CTAF.
+
+**Airports:** six — `KHAF`, `KSQL`, `KPAO`, `EGHI`, `LOWI`, `OMDB`.
+`LOWI` (Innsbruck) added for Alpine terrain, with 30 cm `basemap.at` imagery.
+
+---
+
+## 2. Technology Stack (verified against the codebase `2026-12-31`)
+
+Everything below is actually imported and running. Full external-dependency
+detail — URLs, licences, costs and what breaks without each — is in
+[`RESOURCES_AND_DATA_SOURCES.md`](RESOURCES_AND_DATA_SOURCES.md).
+
+### Frontend & UI
+| | |
+|---|---|
+| React 19 · Vite 8 | app shell and build |
+| Zustand 5 | airport/camera/HUD state |
+| Google Fonts — `Oxanium`, `Play` | AVIONIX typography (Screens 1 & 2) |
+| Canvas 2D | all instrument faces, PFD/MFD, moving map — no charting library |
+
+### 3D & geospatial scenery
+| | |
+|---|---|
+| Three.js · `@react-three/fiber` · `@react-three/drei` | renderer |
+| `3d-tiles-renderer` (NASA-AMMOS) | OGC 3D Tiles streaming — **deliberately not CesiumJS**, which pulls toward paid Cesium ion |
+| AWS Open Data Terrarium | global DEM, RGB-encoded PNG |
+| basemap.at 30 cm (AT) · USGS ~1 m (US) · EOX Sentinel-2 ~10 m (global) | imagery, resolved per region |
+| OpenStreetMap via Overpass (ODbL) | buildings, taxiways, aprons — **pre-baked at build time**, not fetched at runtime |
+| FAA AC 150/5340-30 & 150/5340-18 · ICAO Annex 14 | runway lighting and signage standards |
+
+### Flight physics & systems
+| | |
+|---|---|
+| `@0x62/jsbsim-wasm` | C172S 6-DOF FDM at **120 Hz in a Web Worker** — authoritative for all flight physics |
+| Web Audio | procedural engine/airframe synthesis, 4 buses |
+| KAP 140-style 2-axis autopilot | HDG / NAV / ALT / VS with underspeed protection |
+| Failure injection | 8 failures applied to commands and instruments |
+| Instructor engine | read-only CFI cues; reads the **real PAPI**, never issues clearances |
+
+### Live weather & solar cycle
+| | |
+|---|---|
+| Open-Meteo | global forecast model — `FORECAST` quality |
+| NOAA Aviation Weather Center | METAR / TAF / SIGMET via the Vite `/wx` proxy — `OBSERVED` quality |
+| `solarPosition.js` + `daylightModel.js` | NOAA solar ephemeris computed **locally — no API** |
+
+### Airport operations
+| | |
+|---|---|
+| `groundAwareness.js` | surface, taxiway, holding positions, directional runway remaining |
+| `atisBroadcast.js` / `atisRuntime.js` | ATIS (towered) vs AWOS (GA), `speechSynthesis` **plus text** |
+| `pclController.js` | 3/5/7 mic clicks on `122.800`, 15-minute timeout |
+| `trafficEngine.js` / `runwayOccupancy.js` | kinematic AI circuits, RWSL (REL/THL) |
+| `atcEngine.js` / `atcRuntime.js` | clearances gated on occupancy, stop bars, tower light gun |
+
+### Hardware & hybrid input
+| | |
+|---|---|
+| Gamepad API (`navigator.getGamepads()`) | physical USB controls |
+| Velxio ESP32 + Mosquitto over WebSocket (`ws://127.0.0.1:9001`), `mqtt.js` v5 | virtual hardware |
+| `axisOwnership.js` | centre-arming, watchdogs, **last-claim-wins** axis arbitration |
+
+### Verification
+| | |
+|---|---|
+| Node `node:test` | **599** unit tests — no Jest, Vitest or Mocha |
+| Playwright + headless Chromium | layout, ATC, traffic, instructor, airport-selection suites |
+
+### Flight Deck HUD (Screen 3) — rebuilt `2026-12-31`
+
+The two full-height card rails are gone. In their place: **two floating
+pill-shaped icon docks** and **one drawer open at a time**, in the same
+frosted cobalt glass, `Play` / `Oxanium` typography and sky-blue accent as
+the landing screen and the airport picker.
+
+| | |
+|---|---|
+| Default state | **Nothing open.** The screen is the aeroplane and the world |
+| Dock width | ~54 px a side, versus 252 px rails |
+| Status dots | red / amber / cyan / green per icon, so a closed drawer can still shout (`RWY DARK`, `NO RADIO`, injected failure, autopilot engaged, hardware link) |
+| Tooltips | styled pills beside the icon, `z-index` above every drawer — never clipped |
+| Dismissal | the icon again, the `×`, `Escape`, or a click outside |
+| Bottom strip | titlebar, time bar and six-pack bezel all reskinned as glass |
+| Dark-panel hint | now floats **above** the instrument frame instead of across the attitude indicator |
+| Viewports | `1920x1080`, `1600x900`, `1366x768`, **`768x1024`**, **`390x844`** — all passing |
+
+**Mobile works for the first time.** The rails could not fit a phone at all;
+a 54 px dock plus a `calc(100vw - 110px)` drawer can, and on the narrowest
+screens the status bars move to the top so the instruments keep the bottom.
 
 ---
 
@@ -76,7 +182,7 @@ Status legend: `IMPLEMENTED` · `AUTOMATED VERIFIED` · `MANUALLY VERIFIED` · `
 
 ## 5. Biggest Remaining Gaps & Current Focus
 
-1. **Weather Coverage & Verification Scope:** Global Open-Meteo fetch + interpolation is verified across 8 distant sites (`verify-weather-global`, 23/23) and live `/wx` METAR selection/fallback is verified across all 5 validated airports (`KHAF`, `KSQL`, `KPAO` via `KNUQ` fallback, `EGHI`, and `OMDB` hot/dry METAR + high density altitude), **but dynamic long-distance cross-country routing (Stage 6) has NOT been flown** — only local sessions at the 5 fields. Historical weather is not implemented (and is explicitly refused rather than faked); TAF and SIGMET are fetched and parsed but were never exercised against live advisory data; non-standard lapse rates cannot be reproduced through JSBSim's atmosphere; vertical wind is always zero; and no cockpit altimeter can yet be set to the live QNH.
+1. **Weather Coverage & Verification Scope:** Global Open-Meteo fetch + interpolation is verified across 8 distant sites (`verify-weather-global`, 23/23) and live `/wx` METAR selection/fallback is verified across the validated airports (`KHAF`, `KSQL`, `KPAO` via `KNUQ` fallback, `EGHI`, and `OMDB` hot/dry METAR + high density altitude), **but dynamic long-distance cross-country routing (Stage 6) has NOT been flown** — only local sessions at the validated fields. Historical weather is not implemented (and is explicitly refused rather than faked); TAF and SIGMET are fetched and parsed but were never exercised against live advisory data; non-standard lapse rates cannot be reproduced through JSBSim's atmosphere; vertical wind is always zero; and no cockpit altimeter can yet be set to the live QNH.
 2. **Known Defects & Calibration Mismatches:**
    - `BracketLeft` (`[`) / `BracketRight` (`]`) keybinding collision between MFD zoom (`keyBindings.js`) and pilot glance (`CameraRig.jsx`).
    - Standby & 2D altimeters ignore `avionicsState.baroInHg`; 2D/standby ASI & fuel gauge retain C172P limits (`sixPack.js`).
@@ -84,7 +190,7 @@ Status legend: `IMPLEMENTED` · `AUTOMATED VERIFIED` · `MANUALLY VERIFIED` · `
    - `c172s` produces `121.6 hp` of `180 hp` at `2,000 ft` (`498 fpm` vs POH `730 fpm`, `-32%`).
    - Asset `ATTRIBUTION.txt` still lists deleted `plane.glb`/`cockpit.glb`, and KR GLB Sketchfab licence confirmation is unverified.
 3. **No IFR Radio Navigation, Coupled Autopilot, or ATC/Traffic:** `radioState.js` tunes frequencies only; there is no VOR/ILS/DME reception, COM/NAV audio routing, procedures, autopilot servos in `src/`, ATC, or traffic surveillance.
-4. **Remaining Multi-Airport Global Scale Gaps (After OMDB + Switching):** Phases B–D, the Correctness Pass, **Airport Switching & Resource Lifecycle**, and **OMDB** (`verify-airport-switching.mjs`, **58/58**, `verify-multi-airport-correctness.mjs`, **32/32**) are complete for the 5 validated airfields (`KHAF`, `KSQL`, `KPAO`, `EGHI`, `OMDB`). **Important source-data trap:** OurAirports `le`/`he` coordinates follow **different conventions between airports** (`PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `DISPUTED`), now detected explicitly per runway. **Remaining long-distance / global gaps:** no runway-selection UI or parking stands, floating-origin ENU rebasing for long cross-country routes, global airport catalogue expansion beyond the 5 validated fields, procedural placeholder aprons/terminals/taxiways (especially conspicuous at major hubs like OMDB), and flown Weather Stage 6 verification.
+4. **Remaining Multi-Airport Global Scale Gaps (After OMDB + Switching):** Phases B–D, the Correctness Pass, **Airport Switching & Resource Lifecycle**, and **OMDB** (`verify-airport-switching.mjs`, **58/58**, `verify-multi-airport-correctness.mjs`, **32/32**) are complete for the **6** validated airfields (`KHAF`, `KSQL`, `KPAO`, `EGHI`, `LOWI`, `OMDB`). **Important source-data trap:** OurAirports `le`/`he` coordinates follow **different conventions between airports** (`PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `DISPUTED`), now detected explicitly per runway. **Remaining long-distance / global gaps:** no runway-selection UI or parking stands, floating-origin ENU rebasing for long cross-country routes, global airport catalogue expansion beyond the 6 validated fields, procedural placeholder aprons/terminals/taxiways (especially conspicuous at major hubs like OMDB), and flown Weather Stage 6 verification.
 
 **Recommended Next Phase (see [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md)):**  
 **Phase I-Next (remainder): Correctness Stabilization.** The atmospheric weather half of this phase was delivered and verified on `2026-12-14`. What remains is the concrete defect list: `sixPack.js` baro/limits, the `Bracket` keybinding collision, the `ControlStrip.jsx` / `KrControls.jsx` control-path bypass, and the asset attribution cleanup. A **Kollsman altimeter subscale** is now the highest-value weather follow-on - JSBSim already receives the live QNH, but no cockpit instrument can be set to it.

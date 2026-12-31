@@ -23,17 +23,8 @@ import {
 } from './airfieldSigns.js';
 import { lampTexture } from './lightSprites.js';
 import { weather } from '../weather/weatherRuntime.js';
-import { solarPosition } from './solarPosition.js';
-import { daylight } from './daylightModel.js';
+import { nightnessNow } from './nightness.js';
 
-function nightnessNow() {
-  const snap = weather.snapshot;
-  const lat = snap?.position?.latDeg;
-  const lon = snap?.position?.lonDeg;
-  const ms = snap?.time?.validTimeMs;
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(ms)) return 0;
-  return daylight(solarPosition(lat, lon, ms).elevationDeg).nightness;
-}
 
 /**
  * Draw one sign face to a canvas.
@@ -80,6 +71,18 @@ function signTexture({ legend, type }) {
   return { tex, widthM: signWidthM(legend) };
 }
 
+/**
+ * One material for every sign leg on the field.
+ *
+ * Twelve signs with two legs each was twenty-four identical materials. R3F
+ * creates one per `<meshStandardMaterial>` element, and these differ in
+ * nothing at all.
+ */
+const LEG_MATERIAL = new THREE.MeshStandardMaterial({
+  color: '#3d434a',
+  roughness: 0.9,
+});
+
 /** One sign on its legs, with a guard-light pair where the standard wants one. */
 function Sign({ spec }) {
   const { tex, widthM } = useMemo(() => signTexture(spec), [spec]);
@@ -122,9 +125,8 @@ function Sign({ spec }) {
     <group position={[spec.x, 0, spec.z]} rotation={[0, spec.facing, 0]}>
       {/* Legs, so the panel is not floating. */}
       {[-widthM / 2 + 0.12, widthM / 2 - 0.12].map((lx) => (
-        <mesh key={lx} position={[lx, h * 0.3, 0]}>
+        <mesh key={lx} position={[lx, h * 0.3, 0]} material={LEG_MATERIAL}>
           <cylinderGeometry args={[0.035, 0.035, h * 0.6, 6]} />
-          <meshStandardMaterial color="#3d434a" roughness={0.9} />
         </mesh>
       ))}
 

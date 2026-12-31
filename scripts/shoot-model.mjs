@@ -13,7 +13,7 @@ const views = [['front',180,5],['rear',0,5],['left',90,5],['right',270,5],
 for (const [name,az,el] of views){
   await p.evaluate(([a,e])=>window.__frame(a,e),[az,el]);
   await p.waitForTimeout(350);
-  await p.screenshot({path:`docs/implementation/model-${name}.png`});
+  await p.screenshot({path:`test-results/model-${name}.png`});
 }
 console.log('shot', views.length, 'views');
 await b.close();

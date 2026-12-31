@@ -1,0 +1,522 @@
+.landing-screen {
+  position: relative;
+  width: 100vw;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-color: #040b1a;
+  background-image: url('/ui/avionix-landingBg.png');
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  color: #e6edf7;
+  font-family: 'Play', system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+/* Balanced atmospheric contrast scrim: sharpens left hero & top nav while keeping Cessna & runway vivid */
+.landing-scrim {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 18% 54%, rgba(6, 22, 54, 0.52) 0%, rgba(4, 12, 30, 0) 56%),
+    linear-gradient(
+      90deg,
+      rgba(2, 8, 22, 0.82) 0%,
+      rgba(4, 13, 34, 0.6) 40%,
+      rgba(5, 16, 38, 0.2) 66%,
+      rgba(5, 16, 38, 0.06) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(2, 8, 22, 0.72) 0%,
+      rgba(3, 10, 26, 0.14) 22%,
+      rgba(3, 10, 26, 0.05) 76%,
+      rgba(3, 10, 26, 0.5) 100%
+    );
+  z-index: 0;
+}
+
+/* ── Top Header: Brand on FAR LEFT, Menu Bar on FAR RIGHT ── */
+.landing-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 32px;
+  padding: clamp(12px, 1.6vw, 22px) clamp(26px, 4.2vw, 60px) clamp(6px, 1vw, 12px);
+}
+
+.landing-brand-compact {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.22s ease, filter 0.22s ease;
+}
+
+.landing-brand-compact:hover {
+  transform: translateY(-1px) scale(1.02);
+  filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.55));
+}
+
+.landing-logo-img {
+  display: block;
+  height: clamp(64px, 6.2vw, 94px);
+  width: auto;
+  object-fit: contain;
+  mix-blend-mode: lighten;
+  -webkit-mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 98%);
+  mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 98%);
+  filter: contrast(1.08) brightness(1.06);
+}
+
+.landing-word-silver {
+  background: linear-gradient(180deg, #ffffff 0%, #e5ecf5 42%, #8799b2 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.5px rgba(255, 255, 255, 0.16);
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.7));
+}
+
+.landing-word-cyan {
+  background: linear-gradient(135deg, #bae6fd 0%, #38bdf8 40%, #0284c7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.5px rgba(125, 211, 252, 0.28);
+  filter: drop-shadow(0 0 20px rgba(14, 165, 233, 0.85));
+}
+
+/* Right-aligned menu bar with bold gaming typography & animated cyan rail */
+.landing-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: clamp(18px, 2.3vw, 34px);
+}
+
+.landing-nav-item {
+  position: relative;
+  display: inline-block;
+  background: transparent;
+  border: 0;
+  padding: 8px 6px 12px;
+  color: rgba(226, 232, 240, 0.9);
+  font-family: 'Play', 'Exo 2', sans-serif;
+  font-size: clamp(1.02rem, 1.18vw, 1.18rem);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  text-decoration: none;
+  cursor: pointer;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  transition: color 0.2s ease, transform 0.2s ease, text-shadow 0.2s ease;
+}
+
+.landing-nav-item::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0), #38bdf8 25%, #bae6fd 50%, #38bdf8 75%, rgba(56, 189, 248, 0));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.95);
+  opacity: 0;
+  transform: scaleX(0.35);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.landing-nav-item:hover,
+.landing-nav-item.active {
+  color: #ffffff;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.48), 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.landing-nav-item:hover {
+  transform: translateY(-1px);
+}
+
+.landing-nav-item:hover::after,
+.landing-nav-item.active::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+/* ── Main Hero Section ── */
+.landing-main {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding: clamp(8px, 2vh, 26px) clamp(28px, 4.5vw, 64px) clamp(34px, 6.5vh, 72px);
+}
+
+.landing-hero {
+  position: relative;
+  width: min(920px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(20px, 2.4vw, 30px) clamp(22px, 2.8vw, 34px);
+}
+
+/* Gaming HUD corner brackets */
+.landing-bracket {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  border-color: rgba(56, 189, 248, 0.55);
+  border-style: solid;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.4));
+}
+
+.landing-bracket-tl {
+  top: 0;
+  left: 0;
+  border-width: 1.5px 0 0 1.5px;
+}
+
+.landing-bracket-tl::before {
+  content: '';
+  position: absolute;
+  top: 34px;
+  left: -3.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7dd3fc;
+  box-shadow: 0 0 10px #38bdf8;
+}
+
+.landing-bracket-bl {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 1.5px 1.5px;
+}
+
+.landing-eyebrow-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.landing-eyebrow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 10px #38bdf8, 0 0 18px rgba(56, 189, 248, 0.8);
+}
+
+.landing-eyebrow {
+  font-family: 'Play', sans-serif;
+  font-size: clamp(0.84rem, 1.04vw, 1.02rem);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #dbeafe;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.78);
+}
+
+.landing-title {
+  margin: 0;
+  font-family: 'Oxanium', 'Exo 2', 'Play', sans-serif;
+  font-weight: 800;
+  font-size: clamp(3.75rem, 6.9vw, 6.2rem);
+  line-height: 0.92;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: baseline;
+  transform: skewX(-9deg);
+}
+
+.landing-subtitle-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin-top: 8px;
+}
+
+.landing-slant-bars {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.landing-slant-bars span {
+  display: block;
+  width: 12px;
+  height: clamp(22px, 2.5vw, 30px);
+  background: linear-gradient(180deg, #bae6fd 0%, #38bdf8 45%, #0284c7 100%);
+  transform: skewX(-18deg);
+  border-radius: 2px;
+  box-shadow: 0 0 16px rgba(14, 165, 233, 0.85);
+}
+
+.landing-subtitle {
+  margin: 0;
+  font-family: 'Oxanium', 'Exo 2', 'Play', sans-serif;
+  font-weight: 800;
+  font-size: clamp(1.45rem, 2.65vw, 2.3rem);
+  letter-spacing: 0.025em;
+  transform: skewX(-9deg);
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 50%, #8b9cb5 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.4px rgba(255, 255, 255, 0.16);
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.7));
+}
+
+.landing-tagline {
+  margin: 18px 0 0;
+  font-family: 'Play', sans-serif;
+  font-size: clamp(1.1rem, 1.5vw, 1.38rem);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.38;
+  color: #f1f5f9;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+}
+
+/* ── Bottom Highlight Bar: Pill-Shaped Non-Clickable Cards with Hover Glow ── */
+.landing-bottom-bar {
+  position: relative;
+  z-index: 2;
+  padding: 0 clamp(24px, 4.5vw, 64px) clamp(18px, 2.8vh, 28px);
+}
+
+.landing-features {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.landing-feature-card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 18px 7px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: linear-gradient(90deg, rgba(12, 34, 74, 0.78) 0%, rgba(5, 14, 34, 0.86) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(186, 230, 253, 0.2);
+  color: #e2e8f0;
+  cursor: default;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    background 0.22s ease;
+}
+
+.landing-feature-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(125, 211, 252, 0.92);
+  background: linear-gradient(90deg, rgba(16, 48, 102, 0.88) 0%, rgba(7, 21, 52, 0.94) 100%);
+  box-shadow:
+    0 12px 26px rgba(2, 132, 199, 0.42),
+    0 0 18px rgba(56, 189, 248, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+.landing-feature-icon-ring {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.78) 0%, rgba(14, 165, 233, 0.5) 58%, rgba(2, 102, 182, 0.72) 100%);
+  border: 1.5px solid rgba(125, 211, 252, 0.7);
+  box-shadow: 0 0 14px rgba(14, 165, 233, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.landing-feature-card:hover .landing-feature-icon-ring {
+  transform: scale(1.06);
+  border-color: #e0f2fe;
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.75), inset 0 1px 1px rgba(255, 255, 255, 0.6);
+}
+
+.landing-feature-icon {
+  width: 19px;
+  height: 19px;
+  color: #ffffff;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
+}
+
+.landing-feature-label {
+  font-family: 'Play', sans-serif;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: #f1f5f9;
+}
+
+/* ── Primary Slanted Glowing Gaming CTA ("Play in Browser ▶") ── */
+.landing-cta-wrap {
+  margin-top: clamp(22px, 3.2vh, 32px);
+  padding-left: 6px;
+}
+
+.landing-cta-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: clamp(260px, 23vw, 330px);
+  padding: 16px 42px;
+  border-radius: 13px;
+  border: 2px solid #38bdf8;
+  background: linear-gradient(180deg, rgba(14, 155, 235, 0.5) 0%, rgba(2, 92, 182, 0.86) 100%);
+  box-shadow:
+    0 0 26px rgba(14, 165, 233, 0.58),
+    0 10px 28px rgba(0, 0, 0, 0.52),
+    inset 0 1px 2px rgba(255, 255, 255, 0.5),
+    inset 0 -2px 8px rgba(2, 132, 199, 0.55);
+  color: #ffffff;
+  cursor: pointer;
+  transform: skewX(-12deg);
+  overflow: hidden;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease,
+    background 0.22s ease;
+}
+
+.landing-cta-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 65%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+  transition: left 0.55s ease;
+}
+
+.landing-cta-btn:hover::before {
+  left: 150%;
+}
+
+.landing-cta-btn:hover,
+.landing-cta-btn:focus-visible {
+  outline: none;
+  transform: skewX(-12deg) translateY(-3px) scale(1.03);
+  border-color: #bae6fd;
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.68) 0%, rgba(3, 120, 224, 0.94) 100%);
+  box-shadow:
+    0 0 38px rgba(56, 189, 248, 0.88),
+    0 14px 32px rgba(0, 0, 0, 0.62),
+    inset 0 1px 2px rgba(255, 255, 255, 0.65);
+}
+
+.landing-cta-btn:active {
+  transform: skewX(-12deg) translateY(0) scale(0.985);
+}
+
+.landing-cta-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  transform: skewX(12deg);
+  font-family: 'Oxanium', 'Play', sans-serif;
+  font-weight: 800;
+  font-size: clamp(1.12rem, 1.38vw, 1.32rem);
+  letter-spacing: 0.015em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.landing-cta-play {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transition: transform 0.22s ease;
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.78));
+}
+
+.landing-cta-btn:hover .landing-cta-play {
+  transform: translateX(4px);
+}
+
+/* ── Responsive Breakpoints ── */
+@media (max-width: 960px) {
+  .landing-bottom-bar {
+    padding: 0 20px 20px;
+  }
+}
+
+@media (max-width: 680px) {
+  .landing-header {
+    gap: 14px 18px;
+    padding: 18px 20px 10px;
+  }
+
+  .landing-nav {
+    gap: 14px 18px;
+  }
+
+  .landing-nav-item {
+    font-size: 0.9rem;
+    padding: 5px 3px 9px;
+  }
+
+  .landing-main {
+    padding: 12px 18px 18px;
+    align-items: flex-start;
+  }
+
+  .landing-hero {
+    padding: 16px 12px 16px 16px;
+    width: 100%;
+  }
+
+  .landing-bottom-bar {
+    padding: 0 18px 24px;
+  }
+
+  .landing-features {
+    gap: 9px;
+  }
+
+  .landing-feature-card {
+    width: 100%;
+    padding: 7px 14px 7px 8px;
+  }
+
+  .landing-cta-wrap {
+    padding-left: 0;
+  }
+
+  .landing-cta-btn {
+    width: 100%;
+    max-width: 300px;
+  }
+}

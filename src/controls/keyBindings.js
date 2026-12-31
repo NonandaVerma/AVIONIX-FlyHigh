@@ -50,6 +50,32 @@ export const HOLD_KEYS = {
 
 /** One-shot: fire once per press, never repeat while held. */
 export const ACTION_KEYS = {
+  /*
+    KEY THE MICROPHONE.
+
+    At a non-towered field this is not a radio convenience — it is how the
+    runway lights get switched on. Seven presses within five seconds on the
+    field's published frequency and Half Moon Bay stops being a black hole.
+
+    `Enter` because every letter on the keyboard was already spoken for, and
+    because "transmit" is the one thing Enter already means to everybody.
+  */
+  keyMic: { code: 'Enter', label: 'Enter', name: 'Key the mic (3/5/7× for runway lights)' },
+
+  /*
+    CALL ATC.
+
+    One key, not five. A pilot does not pick from a menu of clearances —
+    they ask for the one thing that comes next, and where the aeroplane is
+    standing almost always says which that is. At an uncontrolled field the
+    same key makes the position report instead, because that is what the
+    frequency is for.
+  */
+  callAtc: {
+    code: 'Enter', shift: true, label: 'Shift + Enter',
+    name: 'Call ATC / self-announce on the CTAF',
+  },
+
   cycleFlaps: { code: 'KeyG', label: 'G', name: 'Flaps 0° → 10° → 20° → 30° → 0°' },
   toggleParkingBrake: { code: 'KeyP', label: 'P', name: 'Parking brake' },
   togglePause: { code: 'Space', label: 'Space', name: 'Pause / resume' },

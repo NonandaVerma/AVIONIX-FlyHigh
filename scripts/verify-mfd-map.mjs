@@ -146,7 +146,7 @@ check('MFD renders a map region', first !== null && first.colours > 8,
 
 check('No console or page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 
-await p.screenshot({ path: 'docs/implementation/mfd-map.png', clip: { x: 930, y: 530, width: 270, height: 170 } });
+await p.screenshot({ path: 'test-results/mfd-map.png', clip: { x: 930, y: 530, width: 270, height: 170 } });
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

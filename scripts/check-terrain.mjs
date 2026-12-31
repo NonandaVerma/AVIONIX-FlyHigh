@@ -25,5 +25,5 @@ const stats = await p.evaluate(()=>{
 console.log('stats:', JSON.stringify(stats));
 console.log('errors:', errs.length?errs.slice(0,5).join('\n  '):'none');
 console.log('failed requests:', net.length?net.slice(0,5).join('\n  '):'none');
-await p.screenshot({path:'docs/implementation/terrain-1.png'});
+await p.screenshot({path:'test-results/terrain-1.png'});
 await b.close();

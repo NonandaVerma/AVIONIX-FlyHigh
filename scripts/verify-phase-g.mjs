@@ -306,7 +306,7 @@ await p.evaluate(() => window.__audio.setExternalDrive(false));
 
 check('No console or page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
 
-await p.screenshot({ path: 'docs/implementation/phase-g-annunciators.png' });
+await p.screenshot({ path: 'test-results/phase-g-annunciators.png' });
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

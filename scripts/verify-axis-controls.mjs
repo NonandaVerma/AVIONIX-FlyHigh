@@ -137,7 +137,7 @@ check('Keyboard release also returns to neutral', Math.abs(await cmd('elevator')
 
 check('No console or page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
 
-await p.screenshot({ path: 'docs/implementation/axis-controls.png' });
+await p.screenshot({ path: 'test-results/axis-controls.png' });
 console.log(`\n=== ${fails === 0 ? 'ALL CHECKS PASSED' : fails + ' CHECK(S) FAILED'} ===`);
 await b.close();
 process.exit(fails === 0 ? 0 : 1);

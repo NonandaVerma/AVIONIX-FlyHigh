@@ -58,8 +58,18 @@ export function RenderStats() {
     window.__resetFrameSamples = () => { frames.current = []; };
     // Handle for attribution experiments (shadow map on/off, etc).
     window.__rendererHandle = gl;
+
+    /*
+      The scene itself, so a profiler can ask what the materials ACTUALLY are
+      rather than only how many there are. A count of 358 distinct materials
+      across 566 meshes says almost nothing on its own — the question is
+      whether they are genuinely different or the same few repeated, and only
+      walking them answers it.
+    */
+    window.__sceneHandle = scene;
     return () => {
       delete window.__renderStats;
+      delete window.__sceneHandle;
       delete window.__resetFrameSamples;
       delete window.__rendererHandle;
     };

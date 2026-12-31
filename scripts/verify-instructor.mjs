@@ -12,6 +12,20 @@
 import { chromium } from 'playwright-core';
 import { ensureDevServer } from './flight-test/lib/devServer.js';
 
+/**
+ * Open the Instructor drawer.
+ *
+ * The HUD moved from two full-height rails to a dock with one drawer open
+ * at a time (2026-12-31), so `.instructor-panel` is no longer mounted until
+ * its dock button is pressed. Idempotent: pressing the button again would
+ * CLOSE the drawer, so this only clicks when the panel is absent.
+ */
+async function openInstructor(page) {
+  if (await page.locator('.instructor-panel').count()) return;
+  await page.locator('[data-testid="dock-instructor"]').click();
+  await page.waitForSelector('.instructor-panel', { timeout: 10000 });
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const checks = [];
 const ck = (name, ok, detail = '') => {
@@ -36,24 +50,49 @@ try {
     await p.waitForFunction(() => window.__sim?.ready === true, null, { timeout: 60000 });
     await sleep(600);
 
+    await openInstructor(p);
     await p.locator('.instructor-panel button', { hasText: 'start' }).click();
     await sleep(400);
 
+    /*
+      REWRITTEN FOR THE DOCK (2026-12-31).
+
+      The old assertions were rail-shaped: the instructor card sits below
+      the keyboard card, both fit inside `.right-rail`, and the rail
+      scrolls. None of those elements exist any more.
+
+      What they were PROTECTING survives: the panel fits its container
+      without clipping, and the guidance banner is centred and legible —
+      which is the thing a pilot actually reads.
+    */
     const geom = await p.evaluate(() => {
-      const panel = document.querySelector('.instructor-panel').getBoundingClientRect();
-      const kb = document.querySelector('.keyboard-panel').getBoundingClientRect();
-      const rail = document.querySelector('.right-rail').getBoundingClientRect();
+      const panel = document.querySelector('.instructor-panel')?.getBoundingClientRect() ?? null;
+      const body = document.querySelector('.hud-drawer-body');
+      const drawer = document.querySelector('.hud-drawer')?.getBoundingClientRect() ?? null;
       const banner = document.querySelector('.instructor-banner')?.getBoundingClientRect() ?? null;
+      const instruments = document.querySelector('.instruments')?.getBoundingClientRect() ?? null;
+
       return {
-        panelBelowKb: panel.top >= kb.bottom - 1,
-        panelFitsWidth: panel.right <= rail.right + 1 && panel.left >= rail.left - 1,
-        railScrollable: document.querySelector('.right-rail').scrollHeight <= rail.height + 1
-          || (document.querySelector('.right-rail').scrollTop = 999, document.querySelector('.right-rail').scrollTop > 0),
-        bannerCentered: banner && banner.left > 270 && banner.right < innerWidth - 270 && banner.top >= 0,
+        panelMounted: Boolean(panel),
+        panelFitsDrawer: Boolean(panel && drawer
+          && panel.left >= drawer.left - 1 && panel.right <= drawer.right + 1),
+        drawerOnScreen: Boolean(drawer
+          && drawer.left >= -1 && drawer.top >= -1
+          && drawer.right <= innerWidth + 1 && drawer.bottom <= innerHeight + 1),
+        noHorizontalClip: Boolean(body && body.scrollWidth <= body.clientWidth + 1),
+        bannerCentered: Boolean(banner
+          && Math.abs((banner.left + banner.right) / 2 - innerWidth / 2) < innerWidth * 0.08
+          && banner.top >= 0 && banner.right <= innerWidth + 1),
+        bannerClearOfInstruments: !banner || !instruments
+          || banner.bottom <= instruments.top + 1,
       };
     });
 
-    ck(`Layout ${w}x${h}`, geom.panelBelowKb && geom.panelFitsWidth && geom.railScrollable && geom.bannerCentered && errs.length === 0, JSON.stringify(geom));
+    ck(`Layout ${w}x${h}`,
+      geom.panelMounted && geom.panelFitsDrawer && geom.drawerOnScreen
+      && geom.noHorizontalClip && geom.bannerCentered
+      && geom.bannerClearOfInstruments && errs.length === 0,
+      JSON.stringify(geom));
     await p.close();
   }
 
@@ -67,6 +106,7 @@ try {
   await sleep(600);
 
   // Start instructor via real UI click
+  await openInstructor(page);
   await page.locator('.instructor-panel button', { hasText: 'start' }).click();
   await sleep(400);
 
@@ -149,6 +189,7 @@ try {
     `stage=${afterP.stage}, banner="${afterP.banner.replace(/\s+/g, ' ')}"`);
 
   // Verify chime toggle button and chime() audio helper work cleanly (no voice/duck controls)
+  await openInstructor(page);
   const chimeBtns = await page.locator('.instructor-panel button', { hasText: 'chime on' }).count();
   await page.locator('.instructor-panel button', { hasText: 'chime on' }).click();
   await sleep(100);
@@ -196,6 +237,7 @@ try {
     JSON.stringify(unitStages));
 
   // Stop instructor and verify banner disappears & MFD route clears
+  await openInstructor(page);
   await page.locator('.instructor-panel button', { hasText: 'stop' }).click();
   await sleep(250);
   const stoppedClean = await page.evaluate(async () => {

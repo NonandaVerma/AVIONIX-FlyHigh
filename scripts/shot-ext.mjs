@@ -12,6 +12,6 @@ p.on('console',m=>{if(m.type()==='error')errs.push(m.text().slice(0,160));});
 await p.goto(SIM_URL,{waitUntil:'domcontentloaded'});
 await p.waitForFunction(()=>window.__sim?.ready===true,null,{timeout:60000});
 await p.waitForTimeout(2500);
-await p.screenshot({path:'docs/implementation/shot-chase.png'});
+await p.screenshot({path:'test-results/shot-chase.png'});
 console.log('errors:', errs.length?errs.slice(0,4).join(' | '):'none');
 await b.close();

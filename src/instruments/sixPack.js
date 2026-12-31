@@ -77,7 +77,34 @@ const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 // ── Airspeed indicator ──────────────────────────────────────────────────────
-// C172P V-speeds: Vs0 33, Vs1 44, Vfe 85, Vno 128, Vne 158 KIAS.
+/*
+  C172S V-speeds, KIAS, from the Cessna 172S POH airspeed limitations.
+
+  PROVENANCE: these are POH-published figures, NOT read from
+  `c172s.xml` — a JSBSim config describes aerodynamics and carries no
+  V-speeds, so there is nothing in the aircraft definition to derive them
+  from. They are marked here so a future reader knows the arcs came from the
+  handbook rather than from the model, and where to check them.
+
+  They replace the C172P's (Vs0 33, Vs1 44, Vfe 85, Vno 128, Vne 158) — the
+  legacy regression airframe, not the shipped one. A standby ASI painting
+  the wrong arcs is not cosmetic: the green arc is where the aeroplane may
+  be manoeuvred freely and the white arc is where flaps may be extended,
+  and both sat several knots low.
+
+  The PFD tape reads live telemetry and was never wrong; only the canvas
+  dials carried the old numbers.
+*/
+/** Stall, full flaps, maximum weight. Bottom of the white arc. */
+const VS0_KT = 40;
+/** Stall, flaps up. Bottom of the green arc. */
+const VS1_KT = 48;
+/** Maximum flap-extended speed, 10-30 degrees. Top of the white arc. */
+const VFE_KT = 85;
+/** Maximum structural cruising speed. Top of the green arc. */
+const VNO_KT = 129;
+/** Never exceed. The red radial. */
+const VNE_KT = 163;
 const ASI_MIN = 40;
 const ASI_MAX = 180;
 const asiAngle = (kt) => ((clamp(kt, ASI_MIN, ASI_MAX) - ASI_MIN) / (ASI_MAX - ASI_MIN)) * (320 * DEG) + 20 * DEG;
@@ -88,10 +115,10 @@ export const airspeedIndicator = {
   subtitle: 'KNOTS',
   drawFace(ctx, size) {
     drawBezel(ctx, size, 'AIRSPEED');
-    drawArc(ctx, size, 33, 85, asiAngle, COLOURS.MARK, 0.035); // white arc, flaps
-    drawArc(ctx, size, 44, 128, asiAngle, COLOURS.GREEN, 0.03); // green arc, normal
-    drawArc(ctx, size, 128, 158, asiAngle, COLOURS.CAUTION, 0.03);
-    drawArc(ctx, size, 158, 180, asiAngle, COLOURS.WARN, 0.03);
+    drawArc(ctx, size, VS0_KT, VFE_KT, asiAngle, COLOURS.MARK, 0.035);   // white: flap range
+    drawArc(ctx, size, VS1_KT, VNO_KT, asiAngle, COLOURS.GREEN, 0.03);   // green: normal
+    drawArc(ctx, size, VNO_KT, VNE_KT, asiAngle, COLOURS.CAUTION, 0.03); // yellow: caution
+    drawArc(ctx, size, VNE_KT, 190, asiAngle, COLOURS.WARN, 0.03);       // red: never exceed
     drawScale(ctx, size, { min: 40, max: 180, major: 20, minor: 10, mapValue: asiAngle });
   },
   drawNeedles(ctx, size, t) {
@@ -460,10 +487,18 @@ export const tachometer = {
 
 
 // ── Fuel quantity (both tanks on one face, as in the real 172) ─────────────
-// c172p carries 2 x 100 lb usable. JSBSim reports total; it does not expose a
-// per-tank split we can trust here, so both needles show half of total rather
-// than inventing an imbalance.
-const FUEL_CAP_KG = 90.7; // 200 lb total
+/*
+  Usable fuel, from the aeroplane's own configuration rather than a
+  remembered figure: `c172s.xml` declares two tanks of 168 lb — 56 US gal
+  total, which is the long-range C172S.
+
+  This was 90.7 kg (200 lb), the C172P's load. Both needles therefore read
+  roughly 20% high at every quantity, which on a fuel gauge is the error
+  that matters most.
+*/
+const FUEL_PER_TANK_LB = 168;
+const LB_TO_KG = 0.45359237;
+const FUEL_PER_TANK_KG = FUEL_PER_TANK_LB * LB_TO_KG;
 const fuelAngle = (frac, side) =>
   side * ((clamp(frac, 0, 1) - 0.5) * (110 * DEG)) + side * 0;
 
@@ -492,9 +527,9 @@ export const fuelGauge = {
   drawNeedles(ctx, size, t) {
     // Real per-tank quantities: JSBSim models tank[0] and tank[1] separately,
     // so the two needles can genuinely disagree as the tanks drain.
-    const half = FUEL_CAP_KG / 2;
-    drawNeedle(ctx, size, fuelAngle(clamp(t[T.FUEL_L] / half, 0, 1), -1), { length: 0.5, width: 0.028 });
-    drawNeedle(ctx, size, fuelAngle(clamp(t[T.FUEL_R] / half, 0, 1), 1), { length: 0.5, width: 0.028 });
+    const cap = FUEL_PER_TANK_KG;
+    drawNeedle(ctx, size, fuelAngle(clamp(t[T.FUEL_L] / cap, 0, 1), -1), { length: 0.5, width: 0.028 });
+    drawNeedle(ctx, size, fuelAngle(clamp(t[T.FUEL_R] / cap, 0, 1), 1), { length: 0.5, width: 0.028 });
     drawHub(ctx, size);
   },
 };

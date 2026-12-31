@@ -89,5 +89,5 @@ await measure('exposure 1.0 + fog', () => {
   window.__r3fRenderer.toneMappingExposure = 1.0;
   window.__r3fScene.fog = new THREE.Fog(0x9fb9d0, 3000, 26000);
 });
-await p.screenshot({path:'docs/implementation/diag-isolate.png'});
+await p.screenshot({path:'test-results/diag-isolate.png'});
 await b.close();

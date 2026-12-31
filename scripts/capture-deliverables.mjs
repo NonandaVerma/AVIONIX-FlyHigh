@@ -20,12 +20,12 @@ const cl=(v,a,z)=>v<a?a:v>z?z:v;
 
 await p.getByText('cockpit',{exact:true}).click();
 await p.waitForTimeout(1500);
-await p.screenshot({path:'docs/implementation/shot-A-cockpit-cold.png'});
+await p.screenshot({path:'test-results/shot-A-cockpit-cold.png'});
 
 // engine start, visible in the cockpit
 await set({master:1,fuelSelector:3,mixture:1,magnetos:3,throttle:0.2,starter:1});
 await sleep(5000); await set({starter:0}); await sleep(1500);
-await p.screenshot({path:'docs/implementation/shot-B-engine-running.png'});
+await p.screenshot({path:'test-results/shot-B-engine-running.png'});
 
 // takeoff + climb, closed loop
 await set({parkingBrake:0, throttle:1.0});
@@ -37,7 +37,7 @@ for (let i=0;i<1100;i++){
   if (s.agl>900) break;
   await sleep(45);
 }
-await p.screenshot({path:'docs/implementation/shot-C-climb-cockpit.png'});
+await p.screenshot({path:'test-results/shot-C-climb-cockpit.png'});
 
 // bank into a turn, cockpit view
 for (let i=0;i<260;i++){
@@ -46,17 +46,17 @@ for (let i=0;i<260;i++){
              elevator:cl(0.055*(4-s.pitch),-0.6,0.6)});
   await sleep(45);
 }
-await p.screenshot({path:'docs/implementation/shot-D-turn-cockpit.png'});
+await p.screenshot({path:'test-results/shot-D-turn-cockpit.png'});
 
 // look left out of the window
 await p.keyboard.press('Numpad4'); await sleep(900);
-await p.screenshot({path:'docs/implementation/shot-E-look-left.png'});
+await p.screenshot({path:'test-results/shot-E-look-left.png'});
 await p.keyboard.press('Numpad5'); await sleep(700);
 
 // external view of the same airborne aircraft
 await p.getByText('chase',{exact:true}).click();
 await sleep(1500);
-await p.screenshot({path:'docs/implementation/shot-F-external-flight.png'});
+await p.screenshot({path:'test-results/shot-F-external-flight.png'});
 
 const s = await get();
 console.log(`captured at ${s.agl.toFixed(0)} ft AGL, ${s.ias.toFixed(0)} kt, bank ${s.bank.toFixed(0)}°`);

@@ -52,12 +52,24 @@ function directBootIcao() {
 const initialDirect = isDevDirectBoot();
 const initialIcao = initialDirect ? directBootIcao() : null;
 
+const LANDING_SUBPAGES = new Set(['features', 'aircraft', 'world', 'hardware']);
+
+export function parseLandingPageFromHash() {
+  if (typeof window === 'undefined') return 'home';
+  const slug = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+  return LANDING_SUBPAGES.has(slug) ? slug : 'home';
+}
+
 export const useSimStore = create((set, get) => ({
   // Pre-flight & mid-session airport lifecycle (Phase C / Phase G switching)
   // Stores only the stable ICAO identifier; full record is always resolved via
   // `getAirport()` so no duplicate airport object lives in React state.
   selectedAirportIcao: initialIcao,
   confirmedAirportIcao: initialIcao,
+  selectedAircraftId: 'c172s',
+  hardwareCardVisible: false,
+  landingOpen: !initialDirect,
+  landingPage: initialDirect ? 'home' : parseLandingPageFromHash(),
   hasEnteredSimulator: initialDirect,
   selectionOpen: !initialDirect,
   loadGeneration: initialDirect ? 1 : 0,
@@ -102,6 +114,16 @@ export const useSimStore = create((set, get) => ({
   setStatus: (status, error = null) => set({ status, error }),
   setPaused: (paused) => set({ paused }),
   setFlag: (key, value) => set({ [key]: value }),
+  enterAirportSelection: () => set({ landingOpen: false }),
+  openLanding: () => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    set({ landingOpen: true, landingPage: 'home' });
+  },
+  syncLandingPageFromHash: () => set({ landingPage: parseLandingPageFromHash() }),
+  selectAircraft: (selectedAircraftId) => set({ selectedAircraftId: selectedAircraftId || null }),
+  setHardwareCardVisible: (v) => set({ hardwareCardVisible: Boolean(v) }),
   selectAirport: (icao) => {
     const resolved = typeof icao === 'string' ? getAirport(icao) : null;
     set({ selectedAirportIcao: resolved ? resolved.icao : null });
@@ -113,6 +135,7 @@ export const useSimStore = create((set, get) => ({
     const nextGen = loadGeneration + 1;
     set({
       confirmedAirportIcao: resolved.icao,
+      landingOpen: false,
       hasEnteredSimulator: true,
       selectionOpen: false,
       loadGeneration: nextGen,

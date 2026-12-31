@@ -157,6 +157,26 @@ canvas { display: block; }
 .keyboard-panel.open { flex: 1 1 auto; min-height: 90px; overflow-y: auto;
                        overflow-x: hidden; scrollbar-width: thin; }
 
+/*
+  SHORT VIEWPORTS: the controls card yields first.
+
+  The rail budget is: the capped controls card, plus the collapsed cards,
+  plus the keyboard list absorbing whatever is left. That works until the
+  remainder falls below the key list's 90 px floor — at which point the rail
+  overflows, the browser scrolls to keep the expanded card in view, and the
+  CONTROLS slide off the top of the screen. The one thing a pilot must never
+  lose is the controls.
+
+  At 1366x768 the rail is 634 px, so 62% is 393 px of controls and there is
+  not enough left. The cap tightens rather than the keyboard list shrinking,
+  because the controls card already scrolls inside itself and loses nothing
+  by being shorter, while a 60 px key list shows three bindings and is not
+  worth having.
+*/
+@media (max-height: 820px) {
+  .controls { max-height: 44%; }
+}
+
 
 .panel-head {
   display: flex;
@@ -912,3 +932,152 @@ button.on.run { background: #0f2a1b; border-color: #1d5c38; color: var(--ok); }
 .lights-row > .dim:first-child { width: auto; }
 .lights-seg { display: flex; width: 100%; }
 .lights-seg button { flex: 1 1 0; min-width: 0; }
+
+/*
+  The airfield lighting log.
+
+  Newest first, and deliberately short: this is the last few things the FIELD
+  said, not a transcript. A log that scrolls invites reading instead of
+  flying, and the information has a shelf life of about a minute.
+*/
+.field-lighting-log {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.field-lighting-log-line {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #9fb4c8;
+}
+
+/* The newest line is the one that matters; the rest are context. */
+.field-lighting-log-line:first-child { color: #d8e6f2; }
+
+/*
+  The ATIS text.
+
+  One clause per line, because a pilot copying a broadcast reads it in chunks
+  and takes numbers off it — a wall of running text is measurably harder to
+  transcribe than the same words broken up.
+*/
+.atis-text {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.atis-line {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #c3d6e6;
+}
+
+/* The station identification, which is what you listen for first. */
+.atis-line:first-child { color: #e6f0f8; font-weight: 600; }
+
+/*
+  The ATC transcript.
+
+  Newest first, speaker-tagged, and short. A clearance is heard once and
+  written down; this is the writing-down. It is NOT a scrollback — the
+  information has a shelf life of about a minute and a log that invited
+  reading would invite it at the wrong moment.
+*/
+.atc-log {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.atc-line {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.atc-who {
+  flex: none;
+  width: 30px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  padding-top: 1px;
+  color: #6f8699;
+}
+
+.atc-text { color: #9fb4c8; }
+
+/* The newest line is the one being acted on; the rest are context. */
+.atc-line:first-child .atc-text { color: #d8e6f2; }
+
+/* The controller reads differently from your own transmissions. */
+.atc-line.atc-atc .atc-who { color: #5fb0e8; }
+.atc-line.atc-atc .atc-text { color: #cfe4f5; }
+.atc-line.atc-pilot .atc-who { color: #8aa0b2; }
+
+/* A light signal is an instruction, not chatter. */
+.atc-line.atc-light_gun .atc-who,
+.atc-line.atc-light_gun .atc-text { color: #ffc04a; }
+
+/*
+  The standing light-gun banner.
+
+  A banner rather than a log line because the lamp keeps showing it until the
+  situation changes — it is a standing instruction, not a thing said once.
+*/
+.atc-lightgun {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 7px 0 4px;
+  padding: 6px 7px;
+  border-radius: 4px;
+  background: rgba(255, 176, 46, 0.1);
+  border: 1px solid rgba(255, 176, 46, 0.35);
+  font-size: 11px;
+  line-height: 1.35;
+  color: #ffd79a;
+}
+
+.atc-lightgun-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 3px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+
+/*
+  Sections inside the AIRFIELD card.
+
+  A subpanel is a labelled block, not a card: no border, no background, and a
+  lighter header than the card it lives in — so the rail still reads as a
+  stack of cards rather than a stack of stacks.
+*/
+.subpanel { margin: 6px 0 0; }
+.subpanel:first-of-type { margin-top: 2px; }
+.subpanel + .subpanel { border-top: 1px solid rgba(255, 255, 255, 0.07); padding-top: 6px; }
+.subpanel.collapsed > *:not(.subpanel-head) { display: none; }
+
+.subpanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #7e93a6;
+  padding: 2px 0;
+}

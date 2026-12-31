@@ -99,5 +99,5 @@ const l = samples[samples.length - 1];
 console.log('\nrenderer:', JSON.stringify({ tone: l.tone, exposure: l.exposure, bg: l.bg, fogNear: l.fogNear, fogFar: l.fogFar, fogCol: l.fogCol }));
 console.log('non-finite seen:', samples.some(s => s.bad));
 console.log('errors:', errs.length ? errs.slice(0, 4).join(' | ') : 'none');
-await p.screenshot({ path: 'docs/implementation/diag-climb.png' });
+await p.screenshot({ path: 'test-results/diag-climb.png' });
 await b.close();

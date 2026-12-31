@@ -17,5 +17,5 @@ await p.waitForTimeout(1200);
 await p.getByText('cockpit', {exact:true}).click();
 await p.waitForTimeout(2000);
 console.log('errors :', errs.length ? errs.slice(0,6).join('\n         ') : 'none');
-await p.screenshot({path:'docs/implementation/shot-cockpit.png'});
+await p.screenshot({path:'test-results/shot-cockpit.png'});
 await b.close();

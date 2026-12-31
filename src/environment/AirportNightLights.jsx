@@ -28,16 +28,17 @@ import { daylight } from './daylightModel.js';
 import { lampTexture, poolTexture } from './lightSprites.js';
 import { ringCentroid } from './osmSceneryGeometry.js';
 
-/** How dark it is. Falls back to selected airport + wall clock before weather lands. */
-export function nightnessNow(icao = null) {
-  const snap = weather.snapshot;
-  const ap = icao ? getAirport(icao) : null;
-  const lat = snap?.position?.latDeg ?? ap?.latDeg;
-  const lon = snap?.position?.lonDeg ?? ap?.lonDeg;
-  const ms = snap?.time?.validTimeMs ?? Date.now();
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(ms)) return 0;
-  return daylight(solarPosition(lat, lon, ms).elevationDeg).nightness;
-}
+/*
+  Nightness lives in `nightness.js` now — one copy, shared.
+
+  IMPORTED and then re-exported, not `export ... from`. A bare re-export
+  forwards the binding to consumers but creates NO local one, so the four
+  call sites in this file threw `nightnessNow is not defined` at runtime
+  while the build passed cleanly.
+*/
+import { nightnessNow } from './nightness.js';
+
+export { nightnessNow };
 
 /**
  * The rotating aerodrome beacon.

@@ -97,8 +97,17 @@ function useHeadLook(enabled) {
     const key = (e) => {
       const L = look.current;
       switch (e.code) {
-        case 'Numpad4': case 'BracketLeft':  L.targetYaw = 1.15; break;  // look left
-        case 'Numpad6': case 'BracketRight': L.targetYaw = -1.15; break; // look right
+        /*
+          Numpad only. `[` and `]` were aliases here AND the MFD map range
+          keys in `keyBindings.js`, so changing map range jerked the head
+          camera 1.15 rad sideways at the same time — one keypress, two
+          unrelated effects, neither of them cancellable.
+
+          The brackets are the map's: that is what the key reference says
+          they do, and head-look has a dedicated numpad cluster.
+        */
+        case 'Numpad4': L.targetYaw = 1.15; break;  // look left
+        case 'Numpad6': L.targetYaw = -1.15; break; // look right
         case 'Numpad8': L.targetPitch = 0.45; break;
         case 'Numpad2': L.targetPitch = -0.45; break;
         case 'Numpad5': L.targetYaw = 0; L.targetPitch = 0; break;

@@ -42,6 +42,9 @@ import {
   cycleMagnetos, engageStarter, releaseStarter,
 } from './aircraftControls.js';
 import { T } from '../simulation/telemetry.js';
+import { fieldLighting } from '../environment/fieldLighting.js';
+import { atcRuntime } from '../environment/atcRuntime.js';
+import { groundAwareness, SURFACE, HOLD } from '../environment/groundAwareness.js';
 import { avionics } from '../instruments/avionicsState.js';
 import { radios } from '../navigation/radioState.js';
 import { navigation, NAV_DB } from '../navigation/navigationState.js';
@@ -82,6 +85,48 @@ export function createInputManager(actions = {}) {
 
   /* ── one-shot actions, fired on the keydown edge ── */
   const ACTIONS = {
+    /*
+      A mic keying only reaches the field if the radio can actually transmit:
+      the avionics bus has to be alive, and the COM has to be tuned to the
+      frequency the lighting receiver listens on. A dead radio keys nothing,
+      which is the correct and occasionally expensive answer.
+    */
+    keyMic: () => {
+      /*
+        The avionics bus, read from TELEMETRY rather than from
+        `radios.powered`.
+
+        `radios.powered` is maintained by a cockpit radio component, so it is
+        only true while that component happens to be mounted. The first
+        version gated on it and the result was a mic key that silently did
+        nothing from any external view — the key worked, the radio was alive,
+        and the guard threw the press away.
+
+        The simulation's own avionics state is true wherever the aeroplane
+        is, whichever camera is looking at it.
+      */
+      const powered = simulation.ready && simulation.current?.[T.AVIONICS_ON] > 0.5;
+      if (!powered) return;
+      fieldLighting.key(performance.now() / 1000, radios.com.active);
+    },
+    callAtc: () => {
+      if (!simulation.ready) return;
+      const t = simulation.current;
+      const ground = groundAwareness({
+        latDeg: (t[T.LAT] * 180) / Math.PI,
+        lonDeg: (t[T.LON] * 180) / Math.PI,
+        altAglFt: t[T.ALT_AGL] / 0.3048,
+        headingDeg: (t[T.HEADING] * 180) / Math.PI,
+        groundSpeedKt: t[T.GROUND_SPEED] * 1.943844,
+      }, atcRuntime.airport, atcRuntime.taxiways);
+
+      atcRuntime.callAtc({
+        onGround: t[T.ON_GROUND] > 0.5,
+        onRunway: ground.surface === SURFACE.RUNWAY,
+        nearHoldShort: ground.hold.state !== HOLD.CLEAR,
+        altAglFt: t[T.ALT_AGL] / 0.3048,
+      });
+    },
     cycleFlaps: () => cycleFlaps(),
     toggleParkingBrake: () => toggleParkingBrake(),
     togglePause: () => actions.togglePause?.(),

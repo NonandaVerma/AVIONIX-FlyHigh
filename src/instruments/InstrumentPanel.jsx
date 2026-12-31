@@ -17,8 +17,7 @@ import {
 import { DIAL_HZ, makeRateLimiter } from './redrawRate.js';
 import { T } from '../simulation/telemetry.js';
 import { weather } from '../weather/weatherRuntime.js';
-import { solarPosition } from '../environment/solarPosition.js';
-import { daylight } from '../environment/daylightModel.js';
+import { nightnessNow } from '../environment/nightness.js';
 import { cockpitLighting, panelFilter } from '../environment/cockpitLighting.js';
 
 /**
@@ -33,13 +32,7 @@ function usePanelLighting() {
   const [state, setState] = useState(() => cockpitLighting({}));
   useEffect(() => {
     const read = () => {
-      const snap = weather.snapshot;
-      const lat = snap?.position?.latDeg;
-      const lon = snap?.position?.lonDeg;
-      const ms = snap?.time?.validTimeMs;
-      const nightness = Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(ms)
-        ? daylight(solarPosition(lat, lon, ms).elevationDeg).nightness
-        : 0;
+      const nightness = nightnessNow();
       const t = simulation.current;
       setState(cockpitLighting({
         nightness,

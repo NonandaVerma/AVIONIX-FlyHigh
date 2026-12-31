@@ -66,6 +66,7 @@ try {
     });
 
     await page.goto(server.url, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="play-in-browser"]').click();
     await page.waitForSelector(`[data-testid="airport-card-${icao}"]`);
     await page.locator(`[data-testid="airport-card-${icao}"]`).click();
     await page.locator('[data-testid="continue-to-simulator"]').click();

@@ -8,7 +8,7 @@
 ## Baseline Already Achieved (Phases 0–H + Four-Zone UI + Instructor + Weather Engine)
 
 - **Core Physics & Airframe:** 120 Hz JSBSim WASM worker (`c172s` production default), KR articulated 3D exterior & cockpit, unified input/axis arbitration (`KeyO` magnetos included), battery/alternator/fuel-valve systems.
-- **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`488` airports / `159` runways around KHAF & EGHI), COM1/NAV1/XPDR state, plus validated 4-airport Multi-Airport Phase B data foundation (`src/environment/airportCatalogue.js`: `KHAF`, `KSQL`, `KPAO`, `EGHI`).
+- **Avionics & Terrain:** G1000-style PFD/MFD, 3 standby dials, real Terrarium + NAIP terrain at `KHAF`, geodesic Direct-To/FPL math (`488` airports / `159` runways around KHAF & EGHI), COM1/NAV1/XPDR state, plus validated **6**-airport catalogue (`src/environment/airportCatalogue.js`: `KHAF`, `KSQL`, `KPAO`, `EGHI`, `LOWI`, `OMDB`).
 - **Immersion & Training:** 9 hysteresis annunciators, procedural Web Audio engine/wind/stall/flap/click voices, 9 state-verified POH checklists (53 items), four-zone symmetric HUD, and read-only instant-banner Flight Instructor.
 
 ---

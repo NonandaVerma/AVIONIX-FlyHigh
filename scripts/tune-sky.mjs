@@ -62,5 +62,5 @@ await test('  rayleigh 0.35', ()=>{ window.__sky.material.uniforms.rayleigh.valu
 await test('  + turbidity 2', ()=>{ window.__sky.material.uniforms.turbidity.value=2; });
 await test('  + mieCoefficient 0.003', ()=>{ window.__sky.material.uniforms.mieCoefficient.value=0.003; });
 await test('  + exposure 0.8', ()=>{ window.__r3fRenderer.toneMappingExposure=0.8; });
-await p.screenshot({path:'docs/implementation/diag-sky-tuned.png'});
+await p.screenshot({path:'test-results/diag-sky-tuned.png'});
 await b.close();
