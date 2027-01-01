@@ -15,6 +15,8 @@
  */
 import { useEffect, useState } from 'react';
 import { CATEGORIES } from '../audio/audioManager.js';
+import { radios } from '../navigation/radioState.js';
+import { IconAudio, IconFailures, IconRadio } from './hudIcons.jsx';
 
 const COLOUR = {
   WARNING: { bg: '#5c1d1d', border: '#ff6b6b', text: '#ffd9d9' },
@@ -27,9 +29,13 @@ export function AnnunciatorPanel() {
   const [audioOn, setAudioOn] = useState(false);
   const [muted, setMuted] = useState(false);
   const [vols, setVols] = useState({
-    master: 0.7, engine: 0.8, environment: 0.5, warning: 0.9, interaction: 0.6,
+    master: 0.7, engine: 0.8, environment: 0.5, warning: 0.9, interaction: 0.6, radio: 0.7,
   });
-  const [open, setOpen] = useState(false);
+  const [radioInfo, setRadioInfo] = useState(() => ({
+    powered: radios.powered,
+    ...radios.audio,
+  }));
+  const [open, setOpen] = useState(true);
 
   // Poll rather than subscribe: the warnings are recomputed on the audio
   // timer, and telemetry must never enter React state.
@@ -38,6 +44,7 @@ export function AnnunciatorPanel() {
       setActive(window.__activeWarnings ?? []);
       setAudioOn(Boolean(window.__audio?.running));
       setMuted(Boolean(window.__audio?.muted));
+      setRadioInfo({ powered: radios.powered, ...radios.audio });
     }, 200);
     return () => clearInterval(id);
   }, []);
@@ -51,7 +58,9 @@ export function AnnunciatorPanel() {
     <>
       {active.length > 0 && (
         <div className="panel annunciators">
-          <div className="panel-head"><span>ANNUNCIATORS</span></div>
+          <div className="panel-head">
+            <span className="panel-title-icon"><IconFailures className="hud-inline-icon" />ANNUNCIATORS</span>
+          </div>
           {active.map((c) => {
             const col = COLOUR[c.severity];
             return (
@@ -70,7 +79,7 @@ export function AnnunciatorPanel() {
 
       <div className="panel audio-panel">
         <div className="panel-head">
-          <span>AUDIO</span>
+          <span className="panel-title-icon"><IconAudio className="hud-inline-icon" />AUDIO MIXER</span>
           <button className="tiny-btn" onClick={() => setOpen((o) => !o)}>
             {open ? 'hide' : 'mix'}
           </button>
@@ -103,6 +112,17 @@ export function AnnunciatorPanel() {
                 <span className="val tiny">{Math.round(vols[cat] * 100)}</span>
               </div>
             ))}
+            <div className="radio-bus-status" data-testid="radio-audio-status">
+              <span className="panel-title-icon dim tiny">
+                <IconRadio className="hud-inline-icon" />
+                AVIONICS BUS
+              </span>
+              <span className="hw-head-right">
+                <span className={`ap-status${radioInfo.powered && radioInfo.comSelected ? ' on' : ''}`}>COM</span>
+                <span className={`ap-status${radioInfo.powered && radioInfo.navSelected ? ' on' : ''}`}>NAV</span>
+                <span className="val tiny">{Math.round(radioInfo.volume * 100)}%</span>
+              </span>
+            </div>
           </>
         )}
       </div>

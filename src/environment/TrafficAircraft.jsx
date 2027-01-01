@@ -52,12 +52,21 @@ const SPAN_M = 11;
 const STROBE_HZ = 1.0;
 const BEACON_HZ = 0.75;
 
-/** Shared across every AI aeroplane — they are the same type. */
+/** Shared across every AI aeroplane — they are the same high-wing single type. */
 const BODY_MATERIAL = new THREE.MeshStandardMaterial({
-  color: '#e9edf2', roughness: 0.55, metalness: 0.1,
+  color: '#f1f5f9', roughness: 0.45, metalness: 0.05,
 });
 const TRIM_MATERIAL = new THREE.MeshStandardMaterial({
-  color: '#2f5d8a', roughness: 0.5, metalness: 0.15,
+  color: '#1d4f8a', roughness: 0.42, metalness: 0.08,
+});
+const GLASS_MATERIAL = new THREE.MeshStandardMaterial({
+  color: '#25384d', roughness: 0.25, metalness: 0.1,
+});
+const TIRE_MATERIAL = new THREE.MeshStandardMaterial({
+  color: '#1f2328', roughness: 0.9, metalness: 0.0,
+});
+const PROP_MATERIAL = new THREE.MeshBasicMaterial({
+  color: '#cfd6de', transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
 });
 
 
@@ -101,6 +110,8 @@ function Aircraft({ aircraft, origin }) {
   useFrame(() => {
     const g = group.current;
     if (!g) return;
+    g.visible = trafficRuntime.enabled;
+    if (!trafficRuntime.enabled) return;
 
     const p = toScene(aircraft.latDeg, aircraft.lonDeg, origin);
     g.position.set(p.x, aircraft.altAglFt * FT_TO_M, p.z);
@@ -162,22 +173,84 @@ function Aircraft({ aircraft, origin }) {
 
   return (
     <group ref={group}>
-      {/* Fuselage, pointing along -z, which is the group's forward. */}
-      <mesh rotation={[Math.PI / 2, 0, 0]} material={BODY_MATERIAL} castShadow>
-        <capsuleGeometry args={[0.6, 5.4, 4, 8]} />
+      {/* Sculpted high-wing single-engine silhouette (forward is -z). */}
+      {/* Main cabin & nose cowling */}
+      <mesh position={[0, 0.05, -0.35]} rotation={[Math.PI / 2, 0, 0]} material={BODY_MATERIAL} castShadow>
+        <capsuleGeometry args={[0.58, 2.3, 6, 12]} />
+      </mesh>
+      <mesh position={[0, 0.02, -1.95]} rotation={[-Math.PI / 2, 0, 0]} material={BODY_MATERIAL} castShadow>
+        <cylinderGeometry args={[0.32, 0.54, 1.35, 12]} />
+      </mesh>
+      {/* Spinner + spinning prop disc */}
+      <mesh position={[0, 0.02, -2.75]} rotation={[-Math.PI / 2, 0, 0]} material={TRIM_MATERIAL}>
+        <coneGeometry args={[0.2, 0.38, 10]} />
+      </mesh>
+      <mesh position={[0, 0.02, -2.62]} material={PROP_MATERIAL}>
+        <circleGeometry args={[0.92, 16]} />
       </mesh>
 
-      {/* Wing. */}
-      <mesh position={[0, 0.25, 0.2]} material={BODY_MATERIAL} castShadow>
-        <boxGeometry args={[SPAN_M, 0.18, 1.5]} />
+      {/* Tapered tailcone */}
+      <mesh position={[0, 0.12, 2.05]} rotation={[Math.PI / 2, 0, 0]} material={BODY_MATERIAL} castShadow>
+        <cylinderGeometry args={[0.52, 0.16, 2.9, 10]} />
+      </mesh>
+      {/* Accent cheatline stripe along cabin */}
+      <mesh position={[0, 0.06, 0.35]} material={TRIM_MATERIAL}>
+        <boxGeometry args={[1.19, 0.16, 4.1]} />
+      </mesh>
+      {/* Wrap-around windshield / cabin glass */}
+      <mesh position={[0, 0.34, -0.78]} rotation={[0.42, 0, 0]} material={GLASS_MATERIAL}>
+        <boxGeometry args={[0.98, 0.42, 0.9]} />
+      </mesh>
+      <mesh position={[0, 0.36, 0.18]} material={GLASS_MATERIAL}>
+        <boxGeometry args={[1.08, 0.32, 1.35]} />
       </mesh>
 
-      {/* Tailplane and fin. */}
-      <mesh position={[0, 0.3, 3.1]} material={BODY_MATERIAL}>
-        <boxGeometry args={[3.6, 0.14, 0.9]} />
+      {/* High wing + tapered wingtips + wing struts */}
+      <mesh position={[0, 0.56, -0.15]} material={BODY_MATERIAL} castShadow>
+        <boxGeometry args={[SPAN_M * 0.72, 0.16, 1.48]} />
       </mesh>
-      <mesh position={[0, 1.1, 3.2]} material={TRIM_MATERIAL}>
-        <boxGeometry args={[0.14, 1.6, 1.1]} />
+      <mesh position={[SPAN_M * 0.42, 0.59, -0.12]} rotation={[0, -0.06, 0.03]} material={TRIM_MATERIAL} castShadow>
+        <boxGeometry args={[SPAN_M * 0.18, 0.13, 1.15]} />
+      </mesh>
+      <mesh position={[-SPAN_M * 0.42, 0.59, -0.12]} rotation={[0, 0.06, -0.03]} material={TRIM_MATERIAL} castShadow>
+        <boxGeometry args={[SPAN_M * 0.18, 0.13, 1.15]} />
+      </mesh>
+      <mesh position={[1.35, 0.15, -0.1]} rotation={[0, 0, -0.96]} material={BODY_MATERIAL}>
+        <cylinderGeometry args={[0.04, 0.04, 2.2, 6]} />
+      </mesh>
+      <mesh position={[-1.35, 0.15, -0.1]} rotation={[0, 0, 0.96]} material={BODY_MATERIAL}>
+        <cylinderGeometry args={[0.04, 0.04, 2.2, 6]} />
+      </mesh>
+
+      {/* Horizontal stabilizer & swept vertical fin */}
+      <mesh position={[0, 0.24, 3.25]} material={BODY_MATERIAL}>
+        <boxGeometry args={[3.5, 0.11, 0.85]} />
+      </mesh>
+      <mesh position={[0, 0.98, 3.2]} rotation={[-0.36, 0, 0]} material={TRIM_MATERIAL} castShadow>
+        <boxGeometry args={[0.14, 1.65, 1.05]} />
+      </mesh>
+      <mesh position={[0, 1.72, 3.55]} material={BODY_MATERIAL}>
+        <boxGeometry args={[0.12, 0.24, 0.65]} />
+      </mesh>
+
+      {/* Fixed tricycle landing gear */}
+      <mesh position={[0, -0.58, -1.75]} material={BODY_MATERIAL}>
+        <cylinderGeometry args={[0.05, 0.05, 0.72, 6]} />
+      </mesh>
+      <mesh position={[0, -0.92, -1.75]} rotation={[0, 0, Math.PI / 2]} material={TIRE_MATERIAL}>
+        <cylinderGeometry args={[0.2, 0.2, 0.14, 10]} />
+      </mesh>
+      <mesh position={[1.05, -0.62, 0.2]} rotation={[0, 0, 0.28]} material={BODY_MATERIAL}>
+        <boxGeometry args={[0.12, 0.78, 0.18]} />
+      </mesh>
+      <mesh position={[-1.05, -0.62, 0.2]} rotation={[0, 0, -0.28]} material={BODY_MATERIAL}>
+        <boxGeometry args={[0.12, 0.78, 0.18]} />
+      </mesh>
+      <mesh position={[1.18, -0.92, 0.2]} rotation={[0, 0, Math.PI / 2]} material={TIRE_MATERIAL}>
+        <cylinderGeometry args={[0.24, 0.24, 0.18, 10]} />
+      </mesh>
+      <mesh position={[-1.18, -0.92, 0.2]} rotation={[0, 0, Math.PI / 2]} material={TIRE_MATERIAL}>
+        <cylinderGeometry args={[0.24, 0.24, 0.18, 10]} />
       </mesh>
 
       {/*

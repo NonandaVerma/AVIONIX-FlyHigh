@@ -65,6 +65,26 @@ const WEATHER_PROXY = {
         + 'C172S familiarisation; low-volume: ~1 request per 10 min)',
     },
   },
+  // Live ADS-B proxies — avoid `/api/` prefix so ad-blockers don't block them,
+  // and bypass browser CORS on `api.adsb.lol` / `opensky-network.org`.
+  '/adsb': {
+    target: 'https://api.adsb.lol',
+    changeOrigin: true,
+    secure: true,
+    rewrite: (path) => path.replace(/^\/adsb/, '/v2'),
+    headers: {
+      'User-Agent': 'AvionixFlightSimulator/0.1 (non-commercial browser flight simulator)',
+    },
+  },
+  '/osky': {
+    target: 'https://opensky-network.org',
+    changeOrigin: true,
+    secure: true,
+    rewrite: (path) => path.replace(/^\/osky/, '/api'),
+    headers: {
+      'User-Agent': 'AvionixFlightSimulator/0.1 (non-commercial browser flight simulator)',
+    },
+  },
 };
 
 export default defineConfig({

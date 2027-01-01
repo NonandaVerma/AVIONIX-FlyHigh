@@ -32,7 +32,7 @@
  */
 
 /** Volume categories, each with its own gain node. */
-export const CATEGORIES = ['engine', 'environment', 'warning', 'interaction'];
+export const CATEGORIES = ['engine', 'environment', 'warning', 'interaction', 'radio'];
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
@@ -47,9 +47,11 @@ export function createAudioManager() {
   let wind = null;
   let stall = null;
   let flapMotor = null;
+  let radioBus = null;
 
   let started = false;
   let muted = false;
+  let radioState = { powered: false, comSelected: true, navSelected: false, volume: 0.7 };
   /**
    * Test seam. While true, the telemetry loop stops driving the continuous
    * voices so a verification script can set them directly and read the real
@@ -61,7 +63,9 @@ export function createAudioManager() {
    * read by useAircraftAudio and is never enabled by the application.
    */
   let externalDrive = false;
-  const volumes = { master: 0.7, engine: 0.8, environment: 0.5, warning: 0.9, interaction: 0.6 };
+  const volumes = {
+    master: 0.7, engine: 0.8, environment: 0.5, warning: 0.9, interaction: 0.6, radio: 0.7,
+  };
 
   /* ── helpers ─────────────────────────────────────────────────────────── */
 
@@ -205,6 +209,30 @@ export function createAudioManager() {
     return { out };
   }
 
+  /**
+   * Radio audio panel routing bus (COM1 / NAV1 selection + panel volume).
+   *
+   * Connects the avionics audio panel controls straight to Web Audio gain
+   * nodes feeding `buses.radio`. Deliberately contains no fake static or
+   * invented morse ident — the bus stays silent until a real receiver feeds
+   * it, while muting/volume/power states are physically enforced in the graph.
+   */
+  function buildRadioBus() {
+    const panelVolume = ctx.createGain();
+    panelVolume.gain.value = radioState.powered ? clamp01(radioState.volume) : 0;
+    panelVolume.connect(buses.radio);
+
+    const comGain = ctx.createGain();
+    comGain.gain.value = (radioState.powered && radioState.comSelected) ? 1 : 0;
+    comGain.connect(panelVolume);
+
+    const navGain = ctx.createGain();
+    navGain.gain.value = (radioState.powered && radioState.navSelected) ? 1 : 0;
+    navGain.connect(panelVolume);
+
+    return { panelVolume, comGain, navGain };
+  }
+
   /* ── public interface ────────────────────────────────────────────────── */
 
   const api = {
@@ -214,6 +242,7 @@ export function createAudioManager() {
     get externalDrive() { return externalDrive; },
     setExternalDrive(v) { externalDrive = Boolean(v); return externalDrive; },
     get volumes() { return { ...volumes }; },
+    get radio() { return { ...radioState }; },
 
     /**
      * Start, or resume after the browser suspended us. Must be called from a
@@ -229,10 +258,31 @@ export function createAudioManager() {
         wind = buildWind();
         stall = buildStall();
         flapMotor = buildFlapMotor();
+        radioBus = buildRadioBus();
         started = true;
       }
       if (ctx.state === 'suspended') await ctx.resume();
       return api.running;
+    },
+
+    /**
+     * Sync the avionics COM/NAV audio panel selection, power, and volume into
+     * the Web Audio radio bus. Safe to call before AudioContext resumes.
+     */
+    setRadioAudio({ powered, comSelected, navSelected, volume }) {
+      const next = {
+        powered: Boolean(powered),
+        comSelected: Boolean(comSelected),
+        navSelected: Boolean(navSelected),
+        volume: clamp01(Number.isFinite(volume) ? volume : radioState.volume),
+      };
+      radioState = next;
+      if (radioBus) {
+        ramp(radioBus.panelVolume.gain, next.powered ? next.volume : 0, 0.04);
+        ramp(radioBus.comGain.gain, next.powered && next.comSelected ? 1 : 0, 0.04);
+        ramp(radioBus.navGain.gain, next.powered && next.navSelected ? 1 : 0, 0.04);
+      }
+      return { ...radioState };
     },
 
     setMuted(v) {
@@ -340,6 +390,13 @@ export function createAudioManager() {
         windGain: wind.out.gain.value,
         stallGain: stall.out.gain.value,
         flapGain: flapMotor.out.gain.value,
+        radio: {
+          ...radioState,
+          panelGain: radioBus ? radioBus.panelVolume.gain.value : 0,
+          comGain: radioBus ? radioBus.comGain.gain.value : 0,
+          navGain: radioBus ? radioBus.navGain.gain.value : 0,
+          busGain: buses.radio ? buses.radio.gain.value : 0,
+        },
       };
     },
   };

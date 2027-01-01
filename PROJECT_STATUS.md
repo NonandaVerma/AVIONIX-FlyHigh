@@ -1,8 +1,8 @@
 # Flight Simulator — Project Status (Source of Truth)
 
-**Last Reconciled:** 2026-12-23  
+**Last Reconciled:** 2027-01-01  
 **Project Type:** Browser-based 3D aviation familiarisation and procedural training emulator *(not a certified flight training device or substitute for a real POH/instructor)*  
-**Primary Authoritative Docs:** [`FLIGHT_SIMULATOR_MASTER_AUDIT.md`](./FLIGHT_SIMULATOR_MASTER_AUDIT.md) · [`FLIGHT_SIMULATOR_MASTER_TRACKER.md`](./FLIGHT_SIMULATOR_MASTER_TRACKER.md) · [`FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md`](./FLIGHT_SIMULATOR_DEVELOPMENT_ROADMAP.md) · [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) · [`FEATURE_CAPABILITY_MATRIX.md`](./FEATURE_CAPABILITY_MATRIX.md) · [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`TESTING_AND_VERIFICATION.md`](./TESTING_AND_VERIFICATION.md) · [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](./KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) · [`DEVELOPMENT_ROADMAP.md`](./DEVELOPMENT_ROADMAP.md) · [`DOCUMENTATION_INDEX.md`](./DOCUMENTATION_INDEX.md)
+**Primary Authoritative Docs:** [`README.md`](./README.md) · [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) · [`FEATURE_CAPABILITY_MATRIX.md`](./FEATURE_CAPABILITY_MATRIX.md) · [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`TESTING_AND_VERIFICATION.md`](./TESTING_AND_VERIFICATION.md) · [`KNOWN_ISSUES_AND_TECHNICAL_DEBT.md`](./KNOWN_ISSUES_AND_TECHNICAL_DEBT.md) · [`RESOURCES_AND_DATA_SOURCES.md`](./RESOURCES_AND_DATA_SOURCES.md)
 
 ---
 
@@ -16,7 +16,24 @@
 | **Avionics Target** | Original G1000-style PFD/MFD + 3 standby dials (`glassDisplays.js`, `movingMap.js`, `sixPack.js`); **no proprietary Garmin software, firmware, or artwork** |
 | **Authoritative Physics** | **JSBSim (`@0x62/jsbsim-wasm`)** running at **120 Hz** inside dedicated Web Worker (`src/simulation/workers/fdm.worker.js`) |
 | **Test Airport & Scenery** | Opens on the **Phase C.1 Light-Theme Airport Selection Screen** (`AirportSelectionScreen.jsx`) presenting **6** validated airfields (`KHAF`, `KSQL`, `KPAO`, `EGHI`, `LOWI`, and multi-runway `OMDB`), reusable **in-session** via `.titlebar` `CHANGE AIRPORT` without page reload (`loadGeneration` + JSBSim worker `relocate` + `TilesRenderer` key disposal). Selecting an airport initialises its **Phase D** local ENU frame, Terrarium DEM, endpoint-derived multi-runway geometry (`runwayGeometry.js` detecting `PHYSICAL_ENDPOINTS` vs `DISPLACED_THRESHOLDS` vs `DISPUTED` conventions), runway-aligned JSBSim spawn (`spawnConfig.js` + `spawnPosition.js`, defaulting deterministically to `12L` at `OMDB`), active-airport MFD moving map (`movingMap.js` drawing all runways), field-elevation-relative Instructor circuit (`patternRoute.js`), multi-runway `displacementMap` flattening (`-0.15 m`), and coverage-based aerial imagery (`USGS NAIP` `~1 m` inside CONUS; `EOX Sentinel-2 Cloudless 2016` `~10 m` `CC BY 4.0` outside CONUS, or shaded terrain-only fallback). At large hubs such as `OMDB`, operating a C172S is for familiarisation only. **(Updated `2026-12-31`: virtual ATC and AI circuit traffic now exist — see the Airport Operations section below. Gate operations and taxi routing still do not; aprons and terminals remain procedural placeholders.)** |
-| **Current Build (`dist/`)** | Current as of `2026-12-31` (`vite build`, clean) |
+**Current Build (`dist/`)** | Current as of `2027-01-01` (`vite build`, clean) |
+
+---
+
+### Real-World Visuals, Live ADS-B & Product UI (added `2027-01-01`)
+
+| Capability | State |
+|---|---|
+| **4 user-facing Landing Subpages** (`#/features`, `#/aircraft`, `#/world`, `#/hardware`) + cohesive Screen 2 circular icon-only Manual button & iconized `UserManualModal` | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **15 km chunk-streamed OSM scenery** (`public/scenery/chunks/<icao>/`) across all 6 airports — multi-part buildings, pitched roofs, 3D roads, raised bridges, forest trees (palm trees at `OMDB`), and **water/river multipolygon relations** | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Runtime runway clearance filter + fixed `sinH`/`cosH` rotation sign** — eliminates trees spawning inside angled runways (`EGHI` RWY 02/20) | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Sculpted 3D regional road traffic** (day & night headlights/taillights, 7 instanced layers per vehicle, **left-hand drive at `EGHI`**) | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Parked airliners, GA singles, painted stand bays, glass jetways, boarding stairs, tugs, fuel trucks, floodlight masts & moving ramp vehicles** on real OSM aprons | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **All-airport real-world landmarks** (`15` sites across all 6 airports; immediate procedural silhouettes + optional CC-BY `.glb` drop-in) | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Runway & atmospheric realism** — asphalt aggregate texture, shoulders, yellow chevron blast pads, painted runway numbers, ICAO TDZ bar pairs, subtle rubber marks, wet rain sheen, concrete aprons, sky **PMREM** reflections, drifting clouds, smooth horizon haze, touchdown tire smoke | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Live real-world ADS-B traffic** (`Off` \| `AI` \| `Live` in Airfield drawer) via same-origin Vite proxies (`/adsb` → `api.adsb.lol`, `/osky` → `opensky-network.org`), compass bearings, toggleable 3D sky tags | `IMPLEMENTED` (user-confirmed live: `38` flights via `adsb.lol`) |
+| **One-click `Watch` Live Flight spotter camera** + floating telemetry pill (`Esc` / `Return`) + upgraded close-up Boeing/Airbus silhouettes | `IMPLEMENTED` / `AUTOMATED VERIFIED` |
+| **Instructor `keepMounted` fix** — closing the Instructor drawer keeps the 150 ms guidance loop alive instead of freezing the top banner | `IMPLEMENTED` / `AUTOMATED VERIFIED` (`verify-instructor.mjs` `14/14`) |
 
 ---
 
@@ -79,7 +96,7 @@ detail — URLs, licences, costs and what breaks without each — is in
 | | |
 |---|---|
 | `@0x62/jsbsim-wasm` | C172S 6-DOF FDM at **120 Hz in a Web Worker** — authoritative for all flight physics |
-| Web Audio | procedural engine/airframe synthesis, 4 buses |
+| Web Audio | procedural engine/airframe synthesis, 5 buses (`engine`, `environment`, `warning`, `interaction`, `radio`) + COM/NAV audio panel wiring (`E2`) |
 | KAP 140-style 2-axis autopilot | HDG / NAV / ALT / VS with underspeed protection |
 | Failure injection | 8 failures applied to commands and instruments |
 | Instructor engine | read-only CFI cues; reads the **real PAPI**, never issues clearances |
@@ -110,7 +127,7 @@ detail — URLs, licences, costs and what breaks without each — is in
 ### Verification
 | | |
 |---|---|
-| Node `node:test` | **599** unit tests — no Jest, Vitest or Mocha |
+| Node `node:test` | **611** unit tests — no Jest, Vitest or Mocha |
 | Playwright + headless Chromium | layout, ATC, traffic, instructor, airport-selection suites |
 
 ### Flight Deck HUD (Screen 3) — rebuilt `2026-12-31`

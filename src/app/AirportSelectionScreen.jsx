@@ -806,17 +806,17 @@ export function AirportSelectionScreen({
 
           <button
             type="button"
-            className="s2-manual-btn"
+            className="s2-circle-tool-btn s2-manual-circle-btn"
             onClick={() => setManualOpen(true)}
             data-testid="user-manual-btn"
-            title="Open AVIONIX Pilot User Manual"
+            data-tooltip="User Manual"
+            title="User Manual"
             aria-label="Open User Manual"
           >
-            <svg className="s2-book-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            <svg className="s2-circle-tool-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z" />
+              <path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z" />
             </svg>
-            <span>Manual</span>
           </button>
         </footer>
 

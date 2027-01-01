@@ -1,7 +1,52 @@
 # Testing & Verification Ledger
 
-**Last Reconciled:** 2026-12-17  
+**Last Reconciled:** 2027-01-01  
 **Policy:** Automated tests and developer manual confirmations are tracked strictly separately. Never cite an outdated test run as current if newer code edits occurred, and never present manual confirmation as an automated regression pass.
+
+---
+
+## 0K. Realism, Live ADS-B Spotter, Subpages & Scenery Pass (Verified `2027-01-01`)
+
+- **Landing Subpages & Screen 2 Manual:** Built `#/features`, `#/aircraft`, `#/world`, `#/hardware` (`LandingSubpage.jsx`, `subpageData.js`, `landingSubpage.css`); converted Screen 2 Manual button to circular icon-only and iconized all 8 `UserManualModal` topics; fixed `syncLandingPageFromHash` back/forward navigation.
+- **Instructor Freeze Fix:** Added `keepMounted` to `HudDrawer` on `drawer-instructor` so closing the drawer never unmounts `InstructorPanel.jsx` or freezes top-banner cues.
+- **Live Real-World ADS-B & One-Click `Watch` Spotter:** Added `liveTrafficRuntime.js`, `LiveTrafficAircraft.jsx`, same-origin Vite proxies (`/adsb` → `api.adsb.lol`, `/osky` → `opensky-network.org`), `Off | AI | Live` selector, compass bearings, toggleable 3D sky tags, close-up Boeing/Airbus silhouettes, `Watch` camera in `CameraRig.jsx`, and `LiveFlightSpotterHud` in `App.jsx`. Confirmed live by user (`38` flights via `adsb.lol`; external APIs unreachable inside offline sandbox).
+- **15 km Scenery, Water Relations & Runway Tree Fix:** All 6 airports extracted under `public/scenery/chunks/<icao>/`; added OSM `relation` multipolygon water stitching (`build-osm-regional-scenery.mjs`); fixed `sinH`/`cosH` runway rotation sign mismatch across `build-osm-regional-scenery.mjs` and `rampPlacement.js`; added runtime `filterTreesOutsideRunways()` and `OMDB` palm crowns in `OsmRegionalScenery.jsx`.
+- **World & Airport Realism:** Added sculpted 7-layer day/night `RoadTraffic.jsx` (left-hand drive at `EGHI`), `AirportRampProps.jsx` (parked airliners/GA, painted stand bays, glass jetways, floodlight masts, moving ramp vehicles), all-airport `landmarkRegistry.js` / `Landmarks.jsx` (15 sites + procedural silhouettes), `SkyEnvMap.jsx` PMREM reflections, `TouchdownEffects.jsx` tire smoke, runway aggregate texture / shoulders / blast pads / painted numbers / TDZ bars / soft rubber tracks / wet rain sheen, concrete aprons, mowed grass, drifting clouds, and smoothed low-sun horizon haze.
+- **Documentation:** Added root `README.md` with captured `docs/images/landing-preview.png`.
+
+| Suite | Result |
+|---|---|
+| `vite build` | clean (`dist/assets/index-Cu9H8Si1.js`, `1.19s`) |
+| `test:environment` | **304/304** *(+8 in `osmSceneryGeometry` / `rampAndLiveTraffic.test.mjs`)* |
+| `test:weather` | **113/113** |
+| `verify-instructor.mjs` | **14/14** *(updated `openInstructor` to check visibility with `keepMounted`)* |
+| `verify-traffic-rwsl.mjs` | **9/9** *(0 page errors)* |
+| `public/scenery/chunks/` scan | All 6 airports present (`EGHI` 8,000 trees / 3,500 roads / 389 water; `LOWI` 8,000 / 3,120 / 80; `OMDB` 420 / 3,500 / 109; etc.); runtime filter removes the 6 angled `EGHI` RWY `02/20` trees |
+
+---
+
+## 0J. Screen 3 Polish, E2/W6 Closure & Offline Cloud Texture (Verified `2027-01-01`)
+
+- **Closed `E2` (radio bus wiring) & `W6` (one-click `Sync QNH`):** Added `radio` mixer category + real Web Audio COM/NAV/panel gain bus in `audioManager.js`, wired from `radioState.js` in `useAircraftAudio.js`; added `pressurePaToInHg()` / `syncBaroFromPressurePa()` in `avionicsState.js` and `Sync QNH` button in `TelemetryPanel.jsx` (manual `;`/`'` preserved). Added `scripts/instrument-test/unit/radioAudio.test.mjs` (+4 tests).
+- **Drawer UX & visual polish:** Defaulted embedded `Checklist`, `Audio Mixer`, and `Airfield` panels to open (without hiding `.panel-head`); added inline SVG icons across drawers, AVIONIX glass styling + hover/active micro-animations on inner buttons/switches/radio controls; fixed `useHudBadges.js` (`hardwareLink.snapshot().state`, audio muted dot, instructor active dot); fixed stale `:focus-visible` tooltip on dock hover; added local procedural soft multi-lobe cloud texture in `WeatherVisuals.jsx` (fixing offline/sandbox `rawcdn.githack.com` crash); made `ACESFilmicToneMapping` (`1.05` exposure) explicit on `<Canvas>`; wired smoothstep camera mode transitions in `CameraRig.jsx`; refined responsive status bars across `1920×1080`–`390×844`.
+- **Test hygiene fix:** Replaced hardcoded `d:/Aircraft-simulator-3d` path in `scripts/weather-test/jsbsim-environment.test.mjs` with `import.meta.url`-relative resolution so `test:weather` runs cleanly anywhere.
+
+| Suite | Result |
+|---|---|
+| `vite build` | clean |
+| `test:environment` | **296/296** |
+| `test:weather` | **113/113** |
+| `test:hardware` | **84/84** |
+| `test:autopilot` | **47/47** |
+| `test:failures` | **23/23** |
+| `test:airport` | **22/22** |
+| `test:instruments` | **18/18** *(+4 in `radioAudio.test.mjs`)* |
+| **Total unit** | **603 / 603** |
+| `verify-ui-layout.mjs` | **ALL PASSED** across `1920×1080`, `1600×900`, `1366×768`, `768×1024`, `390×844` (6 sliders, 0 page errors) |
+| `verify-instructor.mjs` | **14/14** |
+| `verify-atc.mjs` | **19/19** |
+| `verify-traffic-rwsl.mjs` | **9/9** |
+| `verify-airport-selection.mjs` | **31/33** *(offline sandbox only: 2 failures are `ERR_NAME_NOT_RESOLVED` for remote terrain/weather hosts; zero UI/code errors)* |
 
 ---
 

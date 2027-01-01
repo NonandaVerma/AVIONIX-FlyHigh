@@ -121,7 +121,10 @@ export const useSimStore = create((set, get) => ({
     }
     set({ landingOpen: true, landingPage: 'home' });
   },
-  syncLandingPageFromHash: () => set({ landingPage: parseLandingPageFromHash() }),
+  syncLandingPageFromHash: () => {
+    const landingPage = parseLandingPageFromHash();
+    set((s) => (s.hasEnteredSimulator ? { landingPage } : { landingPage, landingOpen: true }));
+  },
   selectAircraft: (selectedAircraftId) => set({ selectedAircraftId: selectedAircraftId || null }),
   setHardwareCardVisible: (v) => set({ hardwareCardVisible: Boolean(v) }),
   selectAirport: (icao) => {

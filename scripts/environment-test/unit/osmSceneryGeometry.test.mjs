@@ -15,10 +15,14 @@ import {
   buildPolylineRibbonGeometry,
   buildOsmSceneryGeometries,
   buildOsmRegionalBuildingGeometries,
+  buildOsmRoadAndBridgeGeometries,
+  buildOsmWaterGeometries,
   buildOsmNightLightsGeometries,
   buildTreeCrownGeometry,
   computeApronFlattenSpecs,
+  computeTaxiwayFlattenSpecs,
 } from '../../../src/environment/osmSceneryGeometry.js';
+import { LANDMARKS, getLandmarksForAirport } from '../../../src/environment/landmarkRegistry.js';
 
 test('osmAirportScenery.json carries valid ODbL metadata and real features for all catalogue airports', () => {
   assert.match(OSM_SCENERY_META.license, /ODbL/);
@@ -157,4 +161,67 @@ test('all 6 public/scenery/osm-regional-*.json files exist and contain slope-sam
       assert.ok(Number.isFinite(b.y0) && Number.isFinite(b.y1) && b.y1 > b.y0);
     }
   }
+});
+
+test('regional buildings emit real-meter UVs, vertex colors, multi-part tiers, and roof shapes', () => {
+  const ring = [[0, 0], [20, 0], [20, 16], [0, 16]];
+  for (const shape of ['gabled', 'pyramidal', 'dome', 'flat']) {
+    const r = buildRoofGeometry(ring, 10, 4, shape);
+    assert.ok(r, `roof shape ${shape} builds cleanly`);
+    r.dispose();
+  }
+
+  const geos = buildOsmRegionalBuildingGeometries([
+    { s: 1, r: 0, q: 2, y0: 40, y1: 120, c: '#5d84ad', rs: 'pyramidal', rh: 18, ring },
+    { s: 0, r: 1, q: 1, y0: 0, y1: 8, c: '#e8e0cf', rs: 'gabled', rh: 2.5, ring: [[30, 0], [42, 0], [42, 10], [30, 10]] },
+  ]);
+  assert.ok(geos.commercialWalls.getAttribute('uv'), 'commercial walls carry UV coordinates');
+  assert.ok(geos.commercialWalls.getAttribute('color'), 'commercial walls carry vertex colors');
+  assert.ok(geos.townWalls.getAttribute('uv'), 'town walls carry UV coordinates');
+  assert.ok(geos.townWalls.getAttribute('color'), 'town walls carry vertex colors');
+  geos.commercialWalls.computeBoundingBox();
+  assert.equal(geos.commercialWalls.boundingBox.min.y, 40, 'building:part preserves elevated min_height');
+  for (const g of Object.values(geos)) g?.dispose();
+});
+
+test('3D roadways, raised bridge decks, and support piers build cleanly', () => {
+  const built = buildOsmRoadAndBridgeGeometries([
+    { w: 12, pts: [[0, 0, 1], [100, 0, 1], [200, 20, 2]] },
+    { w: 16, b: 1, pts: [[0, 50, 12, 0], [120, 50, 14, 0], [240, 50, 12, 0]] },
+  ]);
+  assert.ok(built.roads, 'surface road ribbon built');
+  assert.ok(built.roads.getAttribute('uv'), 'road carries UVs for lane markings');
+  assert.ok(built.bridges, 'bridge deck built');
+  assert.ok(built.bridgePiers, 'bridge support piers generated down to terrain');
+  for (const g of Object.values(built)) g?.dispose();
+});
+
+test('landmark registry covers all 6 airports with valid WGS84 coordinates', () => {
+  const seen = new Set();
+  for (const lm of LANDMARKS) {
+    assert.ok(!seen.has(lm.id), `duplicate landmark id ${lm.id}`);
+    seen.add(lm.id);
+    assert.ok(lm.latDeg >= -90 && lm.latDeg <= 90);
+    assert.ok(lm.lonDeg >= -180 && lm.lonDeg <= 180);
+    assert.ok(lm.file.endsWith('.glb'));
+  }
+  assert.ok(getLandmarksForAirport('OMDB').some((l) => l.id === 'burj-khalifa'));
+  assert.ok(getLandmarksForAirport('KHAF').length >= 1);
+  assert.ok(getLandmarksForAirport('KSQL').length >= 1);
+  assert.ok(getLandmarksForAirport('LOWI').length >= 1);
+  assert.ok(getLandmarksForAirport('EGHI').length >= 1);
+});
+
+test('real OSM water polygons and taxiway flatten specs compile cleanly', () => {
+  const waterGeo = buildOsmWaterGeometries([
+    { y: 0.2, ring: [[0, 0], [100, 0], [100, 80], [0, 80]] },
+  ]);
+  assert.ok(waterGeo, 'water geometry built');
+  assert.ok(waterGeo.getAttribute('uv'), 'water carries scrolling ripple UVs');
+  waterGeo.dispose();
+  assert.equal(buildOsmWaterGeometries([]), null, 'empty water array renders no fake plane');
+
+  const twSpecs = computeTaxiwayFlattenSpecs(getOsmAirportScenery('OMDB').taxiways.slice(0, 4), 18.9);
+  assert.ok(twSpecs.length > 0, 'taxiway flatten specs generated');
+  assert.equal(twSpecs[0].flatMslM, 18.9);
 });

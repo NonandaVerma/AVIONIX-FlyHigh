@@ -8,6 +8,28 @@
 import { useEffect, useState } from 'react';
 import { AXIS_KEYS, HOLD_KEYS, ACTION_KEYS } from '../controls/keyBindings.js';
 
+const mIcon = {
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.9,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  'aria-hidden': true,
+};
+
+const MANUAL_ICONS = {
+  weather: (p) => <svg {...mIcon} {...p}><path d="M7 17h9.5a3.5 3.5 0 0 0 .3-7A5 5 0 0 0 7 11a3 3 0 0 0 0 6Z" /><path d="M3 20h9" /></svg>,
+  telemetry: (p) => <svg {...mIcon} {...p}><circle cx="12" cy="12" r="9" /><path d="m12 12 4-4M12 3v2M21 12h-2M12 21v-2M3 12h2" /></svg>,
+  physics: (p) => <svg {...mIcon} {...p}><path d="m21 6-6.5 4.2-6-1.8-1.4 1.4 4.8 2.8-2.8 2.2-2.2-.5-1 1 2.2 1.6 1.6 2.2 1-1-.5-2.2 2.2-2.8 2.8 4.8 1.4-1.4-1.8-6L21 6Z" /></svg>,
+  controls: (p) => <svg {...mIcon} {...p}><rect x="2.5" y="6.5" width="19" height="11" rx="2" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8.5 14h7" /></svg>,
+  daynight: (p) => <svg {...mIcon} {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" /></svg>,
+  lighting: (p) => <svg {...mIcon} {...p}><path d="M12 3v3M5.6 5.6l2.1 2.1M18.4 5.6l-2.1 2.1" /><path d="M8 21l2.5-10h3L16 21M6 21h12" /></svg>,
+  cameras: (p) => <svg {...mIcon} {...p}><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5v-9Z" /><circle cx="12" cy="13" r="3.2" /></svg>,
+  hardware: (p) => <svg {...mIcon} {...p}><rect x="7" y="7" width="10" height="10" rx="1.5" /><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" /></svg>,
+  book: (p) => <svg {...mIcon} {...p}><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z" /><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z" /></svg>,
+};
+
 const MANUAL_SECTIONS = [
   {
     id: 'weather',
@@ -215,37 +237,57 @@ export function UserManualModal({ onClose }) {
 
         <div className="manual-layout">
           <nav className="manual-sidebar" aria-label="Manual topics">
-            {MANUAL_SECTIONS.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                className={`manual-nav-btn${sec.id === active.id ? ' active' : ''}`}
-                onClick={() => setSectionId(sec.id)}
-                data-testid={`manual-tab-${sec.id}`}
-              >
-                {sec.title}
-              </button>
-            ))}
+            {MANUAL_SECTIONS.map((sec) => {
+              const Icon = MANUAL_ICONS[sec.id] ?? MANUAL_ICONS.book;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  className={`manual-nav-btn${sec.id === active.id ? ' active' : ''}`}
+                  onClick={() => setSectionId(sec.id)}
+                  data-testid={`manual-tab-${sec.id}`}
+                >
+                  <span className="manual-nav-icon"><Icon /></span>
+                  <span>{sec.title}</span>
+                </button>
+              );
+            })}
           </nav>
 
           <section className="manual-content" aria-live="polite">
-            <div className="manual-kicker">{active.kicker}</div>
-            <h3 className="manual-sec-title">{active.title}</h3>
+            {(() => {
+              const ActiveIcon = MANUAL_ICONS[active.id] ?? MANUAL_ICONS.book;
+              return (
+                <div className="manual-sec-head">
+                  <span className="manual-sec-icon"><ActiveIcon /></span>
+                  <div>
+                    <div className="manual-kicker">{active.kicker}</div>
+                    <h3 className="manual-sec-title" style={{ margin: '2px 0 0' }}>{active.title}</h3>
+                  </div>
+                </div>
+              );
+            })()}
             <p className="manual-intro">{active.intro}</p>
 
-            {active.blocks.map((blk) => (
-              <div key={blk.heading} className="manual-block">
-                <h4 className="manual-block-head">{blk.heading}</h4>
-                <dl className="manual-dl">
-                  {blk.items.map(([term, desc]) => (
-                    <div key={term} className="manual-dl-row">
-                      <dt>{term}</dt>
-                      <dd>{desc}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            ))}
+            {active.blocks.map((blk) => {
+              const BlockIcon = MANUAL_ICONS[active.id] ?? MANUAL_ICONS.book;
+              return (
+                <div key={blk.heading} className="manual-block">
+                  <h4 className="manual-block-head">
+                    <BlockIcon className="manual-block-icon" />
+                    <span>{blk.heading}</span>
+                  </h4>
+                  <dl className="manual-dl">
+                    {blk.items.map(([term, desc]) => (
+                      <div key={term} className="manual-dl-row">
+                        <dt>{term}</dt>
+                        <dd>{desc}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              );
+            })}
           </section>
         </div>
       </div>

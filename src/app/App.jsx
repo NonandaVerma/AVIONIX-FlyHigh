@@ -42,6 +42,7 @@ import { WeatherPanel } from '../weather/WeatherPanel.jsx';
 import { HardwarePanel } from './HardwarePanel.jsx';
 import { AutopilotPanel } from './AutopilotPanel.jsx';
 import { AirfieldPanel } from './AirfieldPanel.jsx';
+import { liveTrafficRuntime } from '../environment/liveTrafficRuntime.js';
 import { HudDock, DockButton, HudDrawer } from './HudDock.jsx';
 import {
   IconTelemetry, IconWeather, IconAudio, IconChecklist, IconControls,
@@ -137,6 +138,72 @@ function CockpitRig({ poseRef }) {
  * them were findable — the user had no way to know the view could be dragged
  * or the levers grabbed. Fades out once you have used it.
  */
+function LiveFlightSpotterHud() {
+  const [ac, setAc] = useState(() => liveTrafficRuntime.watchedFlight);
+
+  useEffect(() => {
+    const sync = () => setAc(liveTrafficRuntime.watchedFlight);
+    const unsub = liveTrafficRuntime.subscribe(sync);
+    const onKey = (e) => {
+      if (e.key === 'Escape' && liveTrafficRuntime.watchedId) {
+        liveTrafficRuntime.setWatchedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      unsub();
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  if (!ac) return null;
+  const accent = ac.phase === 'APPROACHING' ? '#fbbf24' : ac.phase === 'DEPARTING' ? '#38bdf8' : '#cbd5e1';
+
+  return (
+    <div
+      data-testid="live-spotter-hud"
+      style={{
+        position: 'fixed',
+        top: '16px',
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 80,
+        display: 'flex',
+        alignItems: 'center',
+        gap: '14px',
+        padding: '10px 16px',
+        borderRadius: '999px',
+        background: 'linear-gradient(155deg, rgba(6, 20, 48, 0.86) 0%, rgba(4, 12, 32, 0.92) 100%)',
+        backdropFilter: 'blur(14px)',
+        border: '1px solid rgba(56, 189, 248, 0.5)',
+        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+        color: '#f8fafc',
+        fontFamily: "'Play', sans-serif",
+        fontSize: '12px',
+        maxWidth: 'calc(100vw - 32px)',
+        whiteSpace: 'nowrap',
+        overflowX: 'auto',
+      }}
+    >
+      <span style={{ fontWeight: 700, color: '#38bdf8', letterSpacing: '0.06em' }}>
+        {ac.callsign}{ac.typeCode ? ` · ${ac.typeCode}` : ''}
+      </span>
+      <span style={{ color: accent, fontWeight: 700 }}>{ac.phase}</span>
+      <span style={{ fontFamily: 'ui-monospace, monospace', fontVariantNumeric: 'tabular-nums', color: '#e2e8f0' }}>
+        {Math.round(ac.altMslFt)} ft · {Math.round(ac.gsKt)} kt · {ac.vertRateFpm >= 0 ? '+' : ''}{Math.round(ac.vertRateFpm)} fpm · HDG {Math.round(ac.trackDeg)}° · {ac.distanceNm.toFixed(1)} nm {ac.cardinal ?? ''}
+      </span>
+      <button
+        type="button"
+        className="tiny-btn on"
+        onClick={() => liveTrafficRuntime.setWatchedId(null)}
+        data-testid="exit-live-spotter"
+      >
+        Return
+      </button>
+    </div>
+  );
+}
+
 function CockpitHints() {
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -377,7 +444,12 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
       <Canvas
         shadows
         camera={{ position: [30, 12, 40], fov: 55, near: 0.5, far: 60000 }}
-        gl={{ logarithmicDepthBuffer: true, antialias: true }}
+        gl={{
+          logarithmicDepthBuffer: true,
+          antialias: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
       >
         {/*
           Fog belongs to the SCENE, so it must be declared as a direct child of
@@ -447,6 +519,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
 
           {cameraMode === 'cockpit' && !instructorGuidance && <CockpitHints />}
           {instructorGuidance && <InstructorBanner guidance={instructorGuidance} />}
+          <LiveFlightSpotterHud />
 
           {/* Left rail: readouts and reference. Each panel is its own card and
               the rail scrolls internally, so nothing is clipped off the bottom
@@ -518,7 +591,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
             <DockButton
               icon={IconInstructor} label="Live Flight Instructor" testid="dock-instructor"
               active={hud === 'instructor'} onClick={() => toggleHud('instructor')}
-              badge={badges.instructor}
+              badge={badges.instructor || (instructorGuidance ? 'cyan' : null)}
             />
           </HudDock>
 
@@ -590,6 +663,7 @@ function SimulatorSession({ selectedAirport, loadGeneration, selectionOpen }) {
           <HudDrawer
             side="right" title="Instructor" icon={IconInstructor}
             open={hud === 'instructor'} onClose={closeHud} testid="drawer-instructor"
+            keepMounted
           >
             <InstructorPanel
               airport={sceneAirport}
@@ -667,7 +741,7 @@ export default function App() {
   if (!hasEnteredSimulator) {
     if (landingOpen) {
       if (landingPage !== 'home') {
-        return <LandingSubpage page={landingPage} />;
+        return <LandingSubpage page={landingPage} onPlay={enterAirportSelection} />;
       }
       return <LandingScreen onPlay={enterAirportSelection} />;
     }

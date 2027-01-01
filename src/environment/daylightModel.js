@@ -166,18 +166,17 @@ export function daylight(elevationDeg) {
     skyScale: 0.03 + 0.97 * Math.max(day, residual * 1.5),
 
     cloudColor: mixHex(
-      mixHex('#f2f6fa', '#ffc08a', golden * 0.85),
+      mixHex('#f4f8fc', '#ffc999', golden * 0.8),
       /*
-        Night cloud is tinted toward the SKY, not toward black.
+        Night cloud is tinted toward the cool night SKY, not toward black.
 
         A cloud is only visible because it scatters light, so at night it
         tends toward whatever the sky is doing rather than becoming a dark
-        object in front of it. Mixing to near-black produced exactly what it
-        sounds like: small grey blobs silhouetted against a dark sky, with a
-        hard edge no real cloud has at night.
+        object in front of it. Mixing to near-black produced small grey blobs
+        silhouetted against a dark sky with a hard edge no real cloud has.
       */
-      COLOURS.fogNight,
-      nightness * 0.78,
+      '#1a273b',
+      nightness * 0.72,
     ),
     /*
       And they fade as well as darken. An overcast layer at midnight is barely
@@ -185,7 +184,7 @@ export function daylight(elevationDeg) {
       daytime opacity leaves distinct shapes hanging where there should be a
       vague absence of stars.
     */
-    cloudOpacityScale: 1 - nightness * 0.45,
+    cloudOpacityScale: 1 - nightness * 0.58,
   };
 }
 

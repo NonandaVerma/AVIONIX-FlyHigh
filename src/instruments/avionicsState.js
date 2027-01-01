@@ -30,6 +30,15 @@ export const BARO_MAX = 31.00;
 /** One click of the knob. Real altimeters adjust in hundredths. */
 export const BARO_STEP = 0.01;
 
+/** Standard conversion factor from Pascals to inches of mercury. */
+export const PA_PER_IN_HG = 3386.389;
+
+/** Convert sea-level pressure in Pascals to inHg, or null if invalid. */
+export function pressurePaToInHg(pressurePa) {
+  if (!Number.isFinite(pressurePa) || pressurePa <= 0) return null;
+  return pressurePa / PA_PER_IN_HG;
+}
+
 /**
  * Feet of indicated altitude per inch of mercury.
  *
@@ -67,6 +76,12 @@ export const avionics = {
   setBaro(value) {
     state.baroInHg = Math.min(BARO_MAX, Math.max(BARO_MIN, Math.round(value * 100) / 100));
     return state.baroInHg;
+  },
+  /** Sync Kollsman setting from a live QNH in Pascals (no-op if invalid). */
+  syncBaroFromPressurePa(pressurePa) {
+    const inHg = pressurePaToInHg(pressurePa);
+    if (inHg === null) return null;
+    return avionics.setBaro(inHg);
   },
 
   /** Heading bug, wrapped to 0–359. */

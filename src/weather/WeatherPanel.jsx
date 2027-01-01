@@ -20,6 +20,7 @@ import { weather } from './weatherRuntime.js';
 import { QUALITY, QUALITY_LABELS } from './constants.js';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
+import { IconWeather, IconWind } from '../app/hudIcons.jsx';
 
 const MS_TO_KT = 1.943844492;
 const M_TO_FT = 3.280839895;
@@ -201,7 +202,7 @@ export function WeatherPanel() {
   return (
     <div className="panel weather-panel">
       <div className="panel-head">
-        <span>WEATHER</span>
+        <span className="panel-title-icon"><IconWeather className="hud-inline-icon" />WEATHER</span>
         <span className="wx-head-right">
           <span ref={headRef} className="wx-cat">—</span>
           <button className="tiny-btn" onClick={() => setOpen((o) => !o)}>
@@ -216,7 +217,11 @@ export function WeatherPanel() {
             <tbody>
               {ROWS.map(([label], i) => (
                 <tr key={label}>
-                  <td className="dim">{label}</td>
+                  <td className="dim">
+                    {label.startsWith('Wind') || label.startsWith('Surface wind')
+                      ? <span className="panel-row-label"><IconWind className="hud-inline-icon" />{label}</span>
+                      : label}
+                  </td>
                   <td className="val" ref={(el) => (valueRefs.current[i] = el)}>{DASH}</td>
                   <td><span className="wx-q" ref={(el) => (dotRefs.current[i] = el)} /></td>
                 </tr>

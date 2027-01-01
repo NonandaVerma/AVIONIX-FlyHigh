@@ -17,6 +17,7 @@ import { T } from '../simulation/telemetry.js';
 import { DEFAULT_AIRPORT } from '../environment/airports.js';
 import { getAirport } from '../environment/airportCatalogue.js';
 import { useSimStore } from '../store/useSimStore.js';
+import { IconInstructor, IconWeather } from './hudIcons.jsx';
 
 export function InstructorBanner({ guidance }) {
   if (!guidance) return null;
@@ -146,6 +147,11 @@ export function InstructorPanel({ airport = null, loadGeneration = 0, onGuidance
     return () => clearInterval(id);
   }, [active, mfdRoute, onGuidanceChange]);
 
+  // Clear banner state if the component ever unmounts (e.g., exiting Screen 3).
+  useEffect(() => () => {
+    onGuidanceChange?.(null);
+  }, [onGuidanceChange]);
+
   const toggleActive = () => {
     window.__audio?.resume?.();
     if (active && mfdRoute) clearPatternFromMfd();
@@ -180,7 +186,7 @@ export function InstructorPanel({ airport = null, loadGeneration = 0, onGuidance
     return (
       <div className="panel instructor-panel">
         <div className="panel-head">
-          <span>INSTRUCTOR</span>
+          <span className="panel-title-icon"><IconInstructor className="hud-inline-icon" />INSTRUCTOR</span>
           <button className="tiny-btn" onClick={toggleActive}>start</button>
         </div>
       </div>
@@ -190,7 +196,7 @@ export function InstructorPanel({ airport = null, loadGeneration = 0, onGuidance
   return (
     <div className="panel instructor-panel open">
       <div className="panel-head">
-        <span>INSTRUCTOR · FLIGHT COACH</span>
+        <span className="panel-title-icon"><IconInstructor className="hud-inline-icon" />INSTRUCTOR · FLIGHT COACH</span>
         <button className="tiny-btn" onClick={toggleActive}>stop</button>
       </div>
 
@@ -219,7 +225,7 @@ export function InstructorPanel({ airport = null, loadGeneration = 0, onGuidance
         panel to mislead.
       */}
       <div className="inst-wx">
-        <div className="inst-wx-head">WEATHER</div>
+        <div className="inst-wx-head"><span className="panel-title-icon"><IconWeather className="hud-inline-icon" />WEATHER</span></div>
         {wx.status && !wx.status.ok && (
           <div className="inst-wx-nodata">{wx.status.label}{wx.status.detail ? ` — ${wx.status.detail}` : ''}</div>
         )}

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { autopilot, LATERAL, VERTICAL, DISENGAGE } from '../controls/autopilot.js';
 import { avionics } from '../instruments/avionicsState.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { IconAutopilot } from './hudIcons.jsx';
 
 const WHY = {
   [DISENGAGE.PILOT]: 'disengaged — you moved a control',
@@ -71,7 +72,7 @@ export function AutopilotPanel() {
   return (
     <div className={`panel autopilot-panel${open ? '' : ' collapsed'}`}>
       <div className="panel-head">
-        <span>AUTOPILOT</span>
+        <span className="panel-title-icon"><IconAutopilot className="hud-inline-icon" />AUTOPILOT</span>
         <span className="hw-head-right">
           <span className={`ap-status${on ? ' on' : ''}`} data-testid="ap-status">
             {on ? 'ENGAGED' : 'OFF'}

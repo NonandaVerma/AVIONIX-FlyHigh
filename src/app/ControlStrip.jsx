@@ -20,6 +20,7 @@ const FLAP_DETENTS = [0, 1 / 3, 2 / 3, 1];
 
 import { usePanelCollapse } from './usePanelCollapse.js';
 import { setControl as writeControl } from '../controls/aircraftControls.js';
+import { IconControls, IconSliders, IconPower, IconLight, IconCamera } from './hudIcons.jsx';
 
 /**
  * The light switches, in the order a pilot works through them.
@@ -95,14 +96,14 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
   return (
     <div className={`panel controls${open ? '' : ' collapsed'}`}>
       <div className="panel-head">
-        <span>CONTROLS</span>
+        <span className="panel-title-icon"><IconControls className="hud-inline-icon" />CONTROLS</span>
         <button className="tiny-btn" onClick={toggle} data-testid="toggle-controls">
           {open ? 'hide' : 'show'}
         </button>
       </div>
 
       <label className="row">
-        <span className="dim">Throttle</span>
+        <span className="dim panel-row-label"><IconSliders className="hud-inline-icon" />Throttle</span>
         <input
           type="range" min="0" max="1" step="0.01"
           value={controls.throttle}
@@ -149,7 +150,7 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
       </div>
 
       <div className="row">
-        <span className="dim">Engine</span>
+        <span className="dim panel-row-label"><IconPower className="hud-inline-icon" />Engine</span>
         {engineRunning ? (
           <button className="on run" onClick={onStopEngine}>SHUT DOWN</button>
         ) : (
@@ -171,7 +172,7 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
         refuses.
       */}
       <div className="row lights-row">
-        <span className="dim">Lights</span>
+        <span className="dim panel-row-label"><IconLight className="hud-inline-icon" />Lights</span>
         <div className="seg lights-seg">
           {LIGHT_SWITCHES.map(({ key, label, title }) => {
             const on = key === 'panelLights'
@@ -194,7 +195,7 @@ export function ControlStrip({ onStartEngine, onStopEngine }) {
       </div>
 
       <div className="row">
-        <span className="dim">Camera</span>
+        <span className="dim panel-row-label"><IconCamera className="hud-inline-icon" />Camera</span>
         <div className="seg">
           {CAMERA_MODES.map((m) => (
             <button key={m} className={cameraMode === m ? 'on' : ''} onClick={() => setCameraMode(m)}>

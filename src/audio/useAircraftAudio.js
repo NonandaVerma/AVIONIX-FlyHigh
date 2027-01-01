@@ -19,6 +19,7 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
 import { createAudioManager } from './audioManager.js';
 import { createWarningSystem } from '../simulation/systems/warnings.js';
+import { radios } from '../navigation/radioState.js';
 
 /** Continuous-voice update rate. */
 const AUDIO_HZ = 20;
@@ -67,6 +68,15 @@ export function useAircraftAudio(resetKey = 0) {
 
       const active = warnings.update(t);
       const stallActive = active.some((c) => c.id === 'STALL');
+
+      // Sync avionics COM/NAV audio panel selection & volume to the radio bus.
+      const rAudio = radios.audio;
+      audio.setRadioAudio({
+        powered: t[T.AVIONICS_ON] > 0.5,
+        comSelected: rAudio.comSelected,
+        navSelected: rAudio.navSelected,
+        volume: rAudio.volume,
+      });
 
       // Skip while a verification script is driving the voices directly —
       // otherwise the two fight and the test measures the contention.

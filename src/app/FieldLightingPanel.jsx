@@ -29,6 +29,7 @@ import { radios } from '../navigation/radioState.js';
 import { T } from '../simulation/telemetry.js';
 import { nightnessNow, LIGHTING_MATTERS_NIGHTNESS } from '../environment/nightness.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { IconLight } from './hudIcons.jsx';
 
 /** How many past responses to keep. Enough to see a keying, not a history. */
 const LOG_LIMIT = 6;
@@ -60,7 +61,7 @@ export function FieldLightingPanel({ embedded = false }) {
     1366x768 and 1600x900 — measured, not assumed — burying the telemetry a
     pilot is actually flying on.
   */
-  const [open, toggle] = usePanelCollapse('field-lighting', false);
+  const [open, toggle] = usePanelCollapse('field-lighting', embedded);
   const [log, setLog] = useState([]);
   const [status, setStatus] = useState(() => fieldLighting.status);
   const [spec, setSpec] = useState(() => fieldLighting.spec);
@@ -137,7 +138,7 @@ export function FieldLightingPanel({ embedded = false }) {
   return (
     <div className={`${embedded ? 'subpanel' : 'panel'}${open ? '' : ' collapsed'}`}>
       <div className={embedded ? 'subpanel-head' : 'panel-head'}>
-        <span>AIRFIELD LIGHTING</span>
+        <span className="panel-title-icon"><IconLight className="hud-inline-icon" />AIRFIELD LIGHTING</span>
         <span className="hw-head-right">
           <span
             className={`ap-status${pilotControlled && !lit && matters ? ' fail' : ''}`}

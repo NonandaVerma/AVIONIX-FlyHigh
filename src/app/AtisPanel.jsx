@@ -26,6 +26,7 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
 import { weather } from '../weather/weatherRuntime.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { IconRadio } from './hudIcons.jsx';
 
 export function AtisPanel({ airport, embedded = false }) {
   /*
@@ -33,7 +34,7 @@ export function AtisPanel({ airport, embedded = false }) {
     NOT TUNED, which is what a pilot checks at a glance. The full broadcast
     is for copying down, which is a deliberate act.
   */
-  const [open, toggle] = usePanelCollapse('atis', false);
+  const [open, toggle] = usePanelCollapse('atis', embedded);
   const [broadcast, setBroadcast] = useState(() => atisRuntime.broadcast);
   const [receivable, setReceivable] = useState(() => atisRuntime.receivable);
   const [speaking, setSpeaking] = useState(false);
@@ -73,7 +74,7 @@ export function AtisPanel({ airport, embedded = false }) {
   return (
     <div className={`${embedded ? 'subpanel' : 'panel'}${open ? '' : ' collapsed'}`}>
       <div className={embedded ? 'subpanel-head' : 'panel-head'}>
-        <span>{hasService ? service.type : 'ATIS / AWOS'}</span>
+        <span className="panel-title-icon"><IconRadio className="hud-inline-icon" />{hasService ? service.type : 'ATIS / AWOS'}</span>
         <span className="hw-head-right">
           <span
             className={`ap-status${hasService && !receivable ? ' fail' : ''}`}

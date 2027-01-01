@@ -71,6 +71,12 @@ function read() {
   } catch { /* no snapshot yet */ }
 
   try {
+    if (typeof window !== 'undefined' && window.__audio?.muted) {
+      out.audio = 'amber';
+    }
+  } catch { /* audio not initialised */ }
+
+  try {
     // `snapshot()` is the panel's own accessor; there is no public `state`.
     if (autopilot.snapshot()?.engaged) out.autopilot = 'cyan';
   } catch { /* autopilot not ready */ }
@@ -87,7 +93,7 @@ function read() {
     from the outside, and that was worth a dot of its own.
   */
   try {
-    const link = hardwareLink.state;
+    const link = hardwareLink.snapshot().state;
     if (link === LINK_STATUS.CONNECTED) out.hardware = 'green';
     else if (link === LINK_STATUS.STALE) out.hardware = 'amber';
     else if (link === LINK_STATUS.ERROR) out.hardware = 'red';

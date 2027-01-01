@@ -21,9 +21,9 @@ import { ensureDevServer } from './flight-test/lib/devServer.js';
  * CLOSE the drawer, so this only clicks when the panel is absent.
  */
 async function openInstructor(page) {
-  if (await page.locator('.instructor-panel').count()) return;
+  if (await page.locator('.instructor-panel').isVisible()) return;
   await page.locator('[data-testid="dock-instructor"]').click();
-  await page.waitForSelector('.instructor-panel', { timeout: 10000 });
+  await page.waitForSelector('.instructor-panel', { state: 'visible', timeout: 10000 });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

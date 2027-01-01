@@ -80,3 +80,33 @@ export const IconInstructor = (p) => (
 export const IconClose = (p) => (
   <svg {...base} {...p}><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" /></svg>
 );
+
+/** Wind streaks — wind & airspeed rows. */
+export const IconWind = (p) => (
+  <svg {...base} {...p}><path d="M3 8h11.5a2.5 2.5 0 1 0-2.5-2.5" /><path d="M3 12h15.5a2.5 2.5 0 1 1-2.5 2.5" /><path d="M3 16h8.5a2 2 0 1 1-2 2" /></svg>
+);
+
+/** Radio tower / wave — COM, NAV, ATIS & ATC rows. */
+export const IconRadio = (p) => (
+  <svg {...base} {...p}><circle cx="12" cy="12" r="2" fill="currentColor" /><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4" /><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2" /></svg>
+);
+
+/** Light bulb — exterior/panel & runway lighting. */
+export const IconLight = (p) => (
+  <svg {...base} {...p}><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.2 1.2 2.1h4.6c.1-.9.5-1.6 1.2-2.1A6 6 0 0 0 12 3Z" /></svg>
+);
+
+/** Camera lens — view mode selector. */
+export const IconCamera = (p) => (
+  <svg {...base} {...p}><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5v-9Z" /><circle cx="12" cy="13" r="3.2" /></svg>
+);
+
+/** Sliders — throttle, mixture, and flight-control axes. */
+export const IconSliders = (p) => (
+  <svg {...base} {...p}><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="17" r="2" /></svg>
+);
+
+/** Power ring — engine start/stop. */
+export const IconPower = (p) => (
+  <svg {...base} {...p}><path d="M12 3v8" /><path d="M7 6.3a7.5 7.5 0 1 0 10 0" /></svg>
+);

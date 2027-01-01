@@ -22,6 +22,7 @@ import { T } from '../simulation/telemetry.js';
 import { geodeticToEnu } from '../utils/units.js';
 import { KrAircraftModel } from './KrAircraftModel.jsx';
 import { ExteriorLights } from './ExteriorLights.jsx';
+import { TouchdownEffects } from './TouchdownEffects.jsx';
 
 /**
  * Shown only while the GLB downloads — now 3.4 MB rather than 33 MB, so this
@@ -72,6 +73,7 @@ export function Aircraft({ origin, onPose, interiorView = false }) {
         the attitude every frame — five more chances to be subtly wrong.
       */}
       <ExteriorLights />
+      <TouchdownEffects />
     </group>
   );
 }

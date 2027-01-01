@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { FAILURES, FAILURES_BY_SYSTEM, healthyState } from '../simulation/systems/failures.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { IconFailures } from './hudIcons.jsx';
 
 const SYSTEM_LABEL = {
   powerplant: 'Powerplant',
@@ -50,7 +51,7 @@ export function FailuresPanel() {
   return (
     <div className={`panel failures-panel${open ? '' : ' collapsed'}`}>
       <div className="panel-head">
-        <span>FAILURES</span>
+        <span className="panel-title-icon"><IconFailures className="hud-inline-icon" />FAILURES</span>
         <span className="hw-head-right">
           <span
             className={`ap-status${activeCount ? ' fail' : ''}`}

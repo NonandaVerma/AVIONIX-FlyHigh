@@ -31,6 +31,7 @@ import { groundAwareness, SURFACE, HOLD } from '../environment/groundAwareness.j
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { T } from '../simulation/telemetry.js';
 import { usePanelCollapse } from './usePanelCollapse.js';
+import { IconAirfield } from './hudIcons.jsx';
 
 /** How much of the exchange to keep on screen. */
 const LOG_LIMIT = 6;
@@ -53,7 +54,7 @@ export function AtcPanel({ embedded = false }) {
     telemetry a pilot is actually flying on. Opened when you want to read the
     exchange.
   */
-  const [open, toggle] = usePanelCollapse('atc', false);
+  const [open, toggle] = usePanelCollapse('atc', embedded);
   const [log, setLog] = useState(() => atcRuntime.transcript.slice(-LOG_LIMIT).reverse());
   const [, force] = useState(0);
 
@@ -106,7 +107,7 @@ export function AtcPanel({ embedded = false }) {
   return (
     <div className={`${embedded ? 'subpanel' : 'panel'}${open ? '' : ' collapsed'}`}>
       <div className={embedded ? 'subpanel-head' : 'panel-head'}>
-        <span>{towered ? 'ATC' : 'CTAF'}</span>
+        <span className="panel-title-icon"><IconAirfield className="hud-inline-icon" />{towered ? 'ATC' : 'CTAF'}</span>
         <span className="hw-head-right">
           <span
             className={`ap-status${towered && !radioUp ? ' fail' : ''}`}

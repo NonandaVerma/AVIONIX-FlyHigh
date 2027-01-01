@@ -17,6 +17,17 @@
   user-select: none;
 }
 
+.landing-screen::-webkit-scrollbar { width: 6px; }
+.landing-screen::-webkit-scrollbar-track { background: rgba(10, 22, 46, 0.48); border-radius: 999px; }
+.landing-screen::-webkit-scrollbar-thumb { background: rgba(116, 173, 232, 0.36); border-radius: 999px; }
+.landing-screen::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.68); }
+@supports not selector(::-webkit-scrollbar) {
+  .landing-screen {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(116, 173, 232, 0.36) rgba(10, 22, 46, 0.48);
+  }
+}
+
 /* Balanced atmospheric contrast scrim: sharpens left hero & top nav while keeping Cessna & runway vivid */
 .landing-scrim {
   position: fixed;

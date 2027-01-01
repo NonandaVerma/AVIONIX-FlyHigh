@@ -23,12 +23,12 @@
 
 /** The simulator's pre-weather appearance. Also the fallback. */
 export const CLEAR_DAY = {
-  fogColor: '#aac4d8',
-  fogNear: 3000,
-  fogFar: 26000,
-  turbidity: 2.2,
+  fogColor: '#b3cde0',
+  fogNear: 3500,
+  fogFar: 28000,
+  turbidity: 2.0,
   rayleigh: 0.30,
-  mieCoefficient: 0.004,
+  mieCoefficient: 0.003,
   mieDirectionalG: 0.80,
   sunIntensity: 2.9,
   sunColor: '#fff6ea',
@@ -228,7 +228,7 @@ export function visualTargets(snapshot) {
     fillIntensity: lerp(CLEAR_DAY.fillIntensity, 0.30, oc),
 
     cloudCover: cover,
-    cloudOpacity: clamp(lerp(0.35, 0.92, Math.max(lowCover, cover * 0.65)), 0, 1),
+    cloudOpacity: clamp(lerp(0.32, 0.72, Math.max(lowCover, cover * 0.65)), 0, 1),
     cloudBaseMslM: baseMslM,
     /** Rendering-only deck altitude (MSLm). Differs from `cloudBaseMslM` when ceiling/base is unknown. */
     cloudRenderBaseMslM: renderBaseMslM,

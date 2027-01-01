@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { createChecklistEngine, STATUS } from '../checklists/checklistEngine.js';
 import { makeContext } from '../checklists/definitions.js';
+import { IconChecklist } from './hudIcons.jsx';
 
 const DOT = {
   [STATUS.PASS]: { c: '#55d98b', t: '✓' },
@@ -27,7 +28,7 @@ export function ChecklistPanel() {
   if (!engineRef.current) engineRef.current = createChecklistEngine();
   const engine = engineRef.current;
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [view, setView] = useState(null);
   const [showWhy, setShowWhy] = useState(false);
   const [refusal, setRefusal] = useState(null);
@@ -48,7 +49,7 @@ export function ChecklistPanel() {
     return (
       <div className="panel checklist-panel">
         <div className="panel-head">
-          <span>CHECKLIST</span>
+          <span className="panel-title-icon"><IconChecklist className="hud-inline-icon" />CHECKLIST</span>
           <button className="tiny-btn" onClick={() => setOpen(true)}>show</button>
         </div>
       </div>
@@ -60,7 +61,7 @@ export function ChecklistPanel() {
   return (
     <div className="panel checklist-panel open">
       <div className="panel-head">
-        <span>CHECKLIST</span>
+        <span className="panel-title-icon"><IconChecklist className="hud-inline-icon" />CHECKLIST</span>
         <button className="tiny-btn" onClick={() => setOpen(false)}>hide</button>
       </div>
 

@@ -78,7 +78,7 @@ export function HudDock({ side, children }) {
  * dismissed by finding its own small button again is a panel people leave
  * open — which is how the rails happened.
  */
-export function HudDrawer({ side, title, icon: Icon, open, onClose, children, testid }) {
+export function HudDrawer({ side, title, icon: Icon, open, onClose, children, testid, keepMounted = false }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export function HudDrawer({ side, title, icon: Icon, open, onClose, children, te
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open && !keepMounted) return null;
 
   return (
     <div
@@ -113,6 +113,8 @@ export function HudDrawer({ side, title, icon: Icon, open, onClose, children, te
       data-testid={testid ?? 'hud-drawer'}
       role="dialog"
       aria-label={title}
+      hidden={!open}
+      style={open ? undefined : { display: 'none' }}
     >
       <div className="hud-drawer-head">
         <span className="hud-drawer-title-wrap">

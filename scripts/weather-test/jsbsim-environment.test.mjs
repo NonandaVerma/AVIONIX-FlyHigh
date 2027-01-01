@@ -17,13 +17,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 
 import { windFromToVector, windToJsbsimNED, vectorToWindFrom } from '../../src/weather/windField.js';
 import { fitJsbsimBiases, isaTemperature } from '../../src/weather/atmosphere.js';
 import { PA_TO_PSF } from '../../src/weather/constants.js';
 
-const ROOT = 'd:/Aircraft-simulator-3d';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const DT = 1 / 120;
 const FILES = [
   'aircraft/c172s/c172s.xml',

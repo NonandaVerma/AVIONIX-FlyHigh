@@ -14,17 +14,74 @@ import { AirfieldSigns } from './AirfieldSigns.jsx';
 import { getOsmAirportScenery } from './osmScenery.js';
 import { buildOsmSceneryGeometries } from './osmSceneryGeometry.js';
 import { OsmRegionalScenery } from './OsmRegionalScenery.jsx';
+import { AirportRampProps } from './AirportRampProps.jsx';
+import { getFacadeTextures } from './facadeTextures.js';
 import * as THREE from 'three';
 import { lampTexture } from './lightSprites.js';
 import { weather } from '../weather/weatherRuntime.js';
 import { nightnessNow } from './nightness.js';
 
 const CONCRETE = '#6e6f6b';
-const OSM_PAVEMENT = '#595b58';
+const OSM_PAVEMENT = '#b8bcc2';
 const TAXI_CENTRELINE = '#c9b031';
 const HANGAR_WALL = '#8d939a';
 const HANGAR_ROOF = '#5b626a';
-const GRASS_DARK = '#44552f';
+
+let cachedConcreteTex = null;
+function getConcreteTexture() {
+  if (typeof document === 'undefined') return null;
+  if (cachedConcreteTex) return cachedConcreteTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#62676f';
+  ctx.fillRect(0, 0, 256, 256);
+  // Subtle concrete slab joints + aggregate speckling
+  ctx.strokeStyle = 'rgba(38, 42, 48, 0.35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 256; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+  }
+  for (let i = 0; i < 3500; i++) {
+    const v = 78 + Math.floor(Math.random() * 44);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 4},0.25)`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedConcreteTex = tex;
+  return tex;
+}
+
+let cachedGrassTex = null;
+function getGrassTexture() {
+  if (typeof document === 'undefined') return null;
+  if (cachedGrassTex) return cachedGrassTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillStyle = (x / 32) % 2 === 0 ? '#425530' : '#4a5f35';
+    ctx.fillRect(x, 0, 32, 256);
+  }
+  for (let i = 0; i < 2400; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(96,120,62,0.18)' : 'rgba(38,52,26,0.18)';
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 24);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedGrassTex = tex;
+  return tex;
+}
 
 function Hangar({ position, rotation = 0, width = 26, depth = 18, height = 7 }) {
   return (
@@ -120,6 +177,16 @@ function Windsock({ position }) {
 
 function OsmSceneryGroup({ scenery }) {
   const geos = useMemo(() => buildOsmSceneryGeometries(scenery), [scenery]);
+  const tex = useMemo(() => getFacadeTextures(), []);
+  const concreteTex = useMemo(() => getConcreteTexture(), []);
+  const termMatRef = useRef();
+  const otherMatRef = useRef();
+
+  useFrame(() => {
+    const n = nightnessNow();
+    if (termMatRef.current) termMatRef.current.emissiveIntensity = n > 0.02 ? n * 1.15 : 0;
+    if (otherMatRef.current) otherMatRef.current.emissiveIntensity = n > 0.02 ? n * 0.75 : 0;
+  });
 
   useEffect(() => () => {
     if (!geos) return;
@@ -134,7 +201,7 @@ function OsmSceneryGroup({ scenery }) {
     <group name="osm-airport-scenery">
       {geos.pavement && (
         <mesh geometry={geos.pavement} receiveShadow>
-          <meshStandardMaterial color={OSM_PAVEMENT} roughness={0.95} />
+          <meshStandardMaterial color={OSM_PAVEMENT} map={concreteTex} roughness={0.94} />
         </mesh>
       )}
       {geos.centreline && (
@@ -144,34 +211,69 @@ function OsmSceneryGroup({ scenery }) {
       )}
       {geos.terminal && (
         <mesh geometry={geos.terminal} castShadow receiveShadow>
-          <meshStandardMaterial color="#c4c9ce" roughness={0.78} metalness={0.12} />
+          <meshStandardMaterial
+            ref={termMatRef}
+            color="#e6eef5"
+            map={tex?.glass.map ?? null}
+            emissive="#ffdca8"
+            emissiveMap={tex?.glass.emissiveMap ?? null}
+            emissiveIntensity={0}
+            roughness={0.54}
+            metalness={0.04}
+          />
         </mesh>
       )}
       {geos.hangar && (
         <mesh geometry={geos.hangar} castShadow receiveShadow>
-          <meshStandardMaterial color="#7d858d" roughness={0.78} metalness={0.25} />
+          <meshStandardMaterial
+            color="#d8dee5"
+            map={tex?.hangar ?? null}
+            roughness={0.68}
+            metalness={0.08}
+          />
         </mesh>
       )}
       {geos.tower && (
         <mesh geometry={geos.tower} castShadow receiveShadow>
-          <meshStandardMaterial color="#d4d8dc" roughness={0.85} />
+          <meshStandardMaterial
+            color="#e8edf2"
+            map={tex?.town.map ?? null}
+            roughness={0.82}
+            metalness={0.0}
+          />
         </mesh>
       )}
       {geos.towerCab && (
         <mesh geometry={geos.towerCab} castShadow receiveShadow>
-          <meshStandardMaterial color="#2a4a5e" roughness={0.2} metalness={0.55} />
+          <meshStandardMaterial
+            color="#6b9ec2"
+            map={tex?.glass.map ?? null}
+            emissive="#fff0c8"
+            emissiveIntensity={0.22}
+            roughness={0.25}
+            metalness={0.08}
+          />
         </mesh>
       )}
       {geos.other && (
         <mesh geometry={geos.other} castShadow receiveShadow>
-          <meshStandardMaterial color="#9aa0a6" roughness={0.88} metalness={0.08} />
+          <meshStandardMaterial
+            ref={otherMatRef}
+            color="#dcd6cc"
+            map={tex?.town.map ?? null}
+            emissive="#ffc97d"
+            emissiveMap={tex?.town.emissiveMap ?? null}
+            emissiveIntensity={0}
+            roughness={0.86}
+            metalness={0.0}
+          />
         </mesh>
       )}
     </group>
   );
 }
 
-export function AirportStructures({ runway, primaryGeom, realTerrain = false }) {
+export function AirportStructures({ runway, primaryGeom, runwayGeoms = [], realTerrain = false }) {
   const { lengthM, widthM } = runway;
   const taxiwayX = widthM / 2 + 70;
   const osmScenery = useMemo(() => getOsmAirportScenery(runway.icao), [runway.icao]);
@@ -185,6 +287,7 @@ export function AirportStructures({ runway, primaryGeom, realTerrain = false }) 
     <group name="airport-structures">
       {/* Real OSM buildings, aprons, and taxiways live in Scene ENU */}
       {osmScenery && <OsmSceneryGroup scenery={osmScenery} />}
+      {osmScenery && <AirportRampProps icao={runway.icao} runwayGeoms={runwayGeoms} />}
       {realTerrain && <OsmRegionalScenery icao={runway.icao} />}
 
       {/* Night ramp lighting + beacon + city glow */}
@@ -240,7 +343,7 @@ export function AirportStructures({ runway, primaryGeom, realTerrain = false }) 
         {!realTerrain && [-1, 1].map((s) => (
           <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (widthM / 2 + 30), 0.005, 0]} receiveShadow>
             <planeGeometry args={[60, lengthM + 160]} />
-            <meshStandardMaterial color={GRASS_DARK} roughness={1} />
+            <meshStandardMaterial color="#cfd6c8" map={getGrassTexture()} roughness={1} />
           </mesh>
         ))}
       </group>

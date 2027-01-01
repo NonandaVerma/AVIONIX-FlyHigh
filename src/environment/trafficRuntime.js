@@ -42,7 +42,12 @@ export const trafficRuntime = {
   get occupancy() { return state.occupancy; },
   get enabled() { return state.enabled; },
 
-  setEnabled(on) { state.enabled = Boolean(on); },
+  setEnabled(on) {
+    state.enabled = Boolean(on);
+    if (!state.enabled) {
+      state.occupancy = { state: OCCUPANCY.CLEAR, occupants: [], arrivals: [], nearestArrivalM: null };
+    }
+  },
 
   /**
    * Advance the traffic and recompute occupancy.
@@ -53,12 +58,19 @@ export const trafficRuntime = {
    *        as anyone else, and the lights must say so.
    */
   tick(nowSec, player = null) {
-    if (!state.engine || !state.enabled) return state.occupancy;
+    if (!state.engine) return state.occupancy;
 
     // One advance per frame, however many consumers ask.
     if (nowSec === state.lastTickSec) return state.occupancy;
     const dt = state.lastTickSec === null ? 0 : nowSec - state.lastTickSec;
     state.lastTickSec = nowSec;
+
+    if (!state.enabled) {
+      // Player-only occupancy so ATC and RWSL stay truthful when AI traffic is off.
+      const only = player ? [{ id: 'PLAYER', ...player }] : [];
+      state.occupancy = runwayOccupancy(state.runway, only);
+      return state.occupancy;
+    }
 
     /*
       The player's own occupancy is resolved BEFORE the AI moves, so traffic

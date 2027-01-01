@@ -29,6 +29,7 @@ import { weather } from './weatherRuntime.js';
 import { visualTargets, CLEAR_DAY } from './weatherVisualModel.js';
 import { solarPosition, sunVector } from '../environment/solarPosition.js';
 import { composeLighting } from '../environment/daylightModel.js';
+import { SkyEnvMap } from '../environment/SkyEnvMap.jsx';
 
 /**
  * How far away the sun is placed in the scene.
@@ -88,6 +89,7 @@ function sunFromSnapshot(snapshot, fallbackAirport) {
 /** Scratch objects, so the frame loop allocates nothing. */
 const tmpSun = new THREE.Vector3();
 const tmpColor = new THREE.Color();
+const tmpHorizonHaze = new THREE.Color('#dfe4ec');
 
 /** Ease a value toward a target with a time constant, frame-rate independent. */
 const ease = (current, target, dt, tau = 1.5) =>
@@ -201,18 +203,77 @@ function Precipitation({ rate, snow }) {
  * they cast no shadows, and their shapes carry no meteorological meaning. What
  * IS data-driven is how many there are, how opaque they are, and how high.
  */
+let cachedCloudTextureUrl = null;
+
+/**
+ * Local procedural soft multi-lobe cloud puff texture (data URL).
+ *
+ * Replaces drei's default external `rawcdn.githack.com/.../cloud.png` fetch:
+ * zero network dependency (works offline and in isolated environments), never
+ * crashes the R3F tree on CDN errors, and produces smooth feathered cloud
+ * silhouettes instead of harsh dark-grey cutouts.
+ */
+function getCloudTextureUrl() {
+  if (cachedCloudTextureUrl) return cachedCloudTextureUrl;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  const puffs = [
+    { x: 128, y: 128, r: 98, a: 0.78 },
+    { x: 74, y: 140, r: 76, a: 0.64 },
+    { x: 182, y: 142, r: 74, a: 0.62 },
+    { x: 102, y: 92, r: 68, a: 0.64 },
+    { x: 158, y: 98, r: 62, a: 0.58 },
+    { x: 128, y: 156, r: 80, a: 0.54 },
+    { x: 48, y: 154, r: 52, a: 0.36 },
+    { x: 208, y: 154, r: 50, a: 0.34 },
+  ];
+
+  for (const p of puffs) {
+    const g = ctx.createRadialGradient(p.x, p.y - p.r * 0.14, p.r * 0.1, p.x, p.y, p.r);
+    // Warm sunlit upper puff, soft cool-blue underside (realistic cumulus volume).
+    const isTop = p.y < 120;
+    const r = isTop ? 255 : 238;
+    const gr = isTop ? 254 : 242;
+    const b = 255;
+    g.addColorStop(0, `rgba(${r}, ${gr}, ${b}, ${p.a})`);
+    g.addColorStop(0.55, `rgba(${r - 12}, ${gr - 10}, ${b - 4}, ${p.a * 0.52})`);
+    g.addColorStop(1, 'rgba(218, 228, 240, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  cachedCloudTextureUrl = canvas.toDataURL('image/png');
+  return cachedCloudTextureUrl;
+}
+
 function CloudDecks({ layers, opacity, baseMslM, originAltM, color = '#f2f6fa' }) {
-  if (!layers || baseMslM == null) return null;
+  const textureUrl = useMemo(() => getCloudTextureUrl(), []);
+  const driftRef = useRef();
+
+  // Gently drift the cloud deck across the sky without triggering React re-renders.
+  useFrame((_, rawDt) => {
+    if (!driftRef.current) return;
+    const dt = Math.min(rawDt, 0.1);
+    driftRef.current.position.x = (driftRef.current.position.x + dt * 5.5 + 9000) % 18000 - 9000;
+  });
+
+  if (!layers || baseMslM == null || !textureUrl) return null;
   const y = baseMslM - originAltM;
 
   const decks = [
-    { seed: 1, pos: [900, y, -1400], bounds: [2200, 120, 2200], volume: 420, segments: 26 },
-    { seed: 7, pos: [-2200, y + 140, 1800], bounds: [1800, 100, 1800], volume: 360, segments: 22 },
-    { seed: 13, pos: [3200, y + 70, 2600], bounds: [1600, 90, 1600], volume: 320, segments: 20 },
+    { seed: 1, pos: [1400, y, -3200], bounds: [5600, 220, 5600], volume: 880, segments: 34, fade: 340, growth: 8, opacityMul: 0.88 },
+    { seed: 7, pos: [-3800, y + 260, 2400], bounds: [5200, 200, 5200], volume: 820, segments: 30, fade: 380, growth: 9, opacityMul: 0.78 },
+    { seed: 13, pos: [4600, y + 180, 4200], bounds: [4800, 180, 4800], volume: 760, segments: 26, fade: 420, growth: 9, opacityMul: 0.7 },
   ].slice(0, layers);
 
   return (
-    <Clouds material={THREE.MeshBasicMaterial} limit={260} range={9000}>
+    <group ref={driftRef}>
+    <Clouds material={THREE.MeshBasicMaterial} texture={textureUrl} limit={260} range={9000}>
       {decks.map((d) => (
         <Cloud
           key={d.seed}
@@ -220,17 +281,20 @@ function CloudDecks({ layers, opacity, baseMslM, originAltM, color = '#f2f6fa' }
           segments={d.segments}
           bounds={d.bounds}
           volume={d.volume}
+          fade={d.fade}
+          growth={d.growth}
           /*
             Clouds are lit by the sun like everything else. Leaving them at a
             fixed near-white made them glow against a dark sky — the one
             object in the scene that had not noticed it was night.
           */
           color={color}
-          opacity={opacity}
+          opacity={Math.min(0.72, opacity * d.opacityMul)}
           position={d.pos}
         />
       ))}
     </Clouds>
+    </group>
   );
 }
 
@@ -376,9 +440,14 @@ export function WeatherVisuals({ originAltM = 0, airport = null }) {
     else scene.background = l.fogColor.clone();
 
     if (scene.fog) {
+      // Gently lift low-sun fog colour toward crisp atmospheric horizon haze so
+      // distant terrain melts seamlessly into the sky without a flat beige bar.
       scene.fog.color.copy(l.fogColor);
+      if (t.sunElevationDeg > 0 && t.sunElevationDeg < 18) {
+        scene.fog.color.lerp(tmpHorizonHaze, 0.28 * (1 - t.sunElevationDeg / 18));
+      }
       scene.fog.near = l.fogNear;
-      scene.fog.far = l.fogFar;
+      scene.fog.far = Math.max(l.fogFar, t.sunElevationDeg > 0 ? 28000 : l.fogFar);
     }
     if (sunRef.current) {
       sunRef.current.intensity = l.sunIntensity;
@@ -397,6 +466,7 @@ export function WeatherVisuals({ originAltM = 0, airport = null }) {
 
   return (
     <>
+      <SkyEnvMap sunElevationDeg={discrete.sunElevationDeg ?? 25} />
       <Sky
         visible={(discrete.daylight?.nightness ?? 0) < 0.92}
         distance={450000}

@@ -42,7 +42,7 @@ import { loadGeoid, geoidHeight, isGeoidLoaded } from '../utils/geoid.js';
 import { DEFAULT_AIRPORT, originFor } from './airports.js';
 import { computeRunwaysGeometry } from './runwayGeometry.js';
 import { getOsmAirportScenery } from './osmScenery.js';
-import { computeApronFlattenSpecs } from './osmSceneryGeometry.js';
+import { computeApronFlattenSpecs, computeTaxiwayFlattenSpecs } from './osmSceneryGeometry.js';
 import { IMAGERY_PROVIDERS, selectImageryProvider, probeImageryProvider } from './imageryProvider.js';
 import { createImageryOverlay } from './regionalTilesOverlay.js';
 import {
@@ -271,11 +271,10 @@ function RunwayFlattening({ airport, frame }) {
         halfL: g.lengthM / 2 + RUNWAY_PAD_END_M,
         flatMslM,
       }));
-      const aprons = computeApronFlattenSpecs(
-        getOsmAirportScenery(airport.icao)?.aprons,
-        flatMslM,
-      );
-      return [...rwys, ...aprons];
+      const osm = getOsmAirportScenery(airport.icao);
+      const aprons = computeApronFlattenSpecs(osm?.aprons, flatMslM);
+      const taxiways = computeTaxiwayFlattenSpecs(osm?.taxiways, flatMslM);
+      return [...rwys, ...aprons, ...taxiways];
     } catch {
       return null;
     }

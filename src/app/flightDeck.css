@@ -151,6 +151,11 @@
   transform: translateY(-50%) scale(1);
 }
 
+/* Suppress a stale focus tooltip when hovering another icon in the same dock. */
+.hud-dock:hover .hud-dock-btn:not(:hover) .hud-dock-tip {
+  opacity: 0;
+}
+
 /* ── the drawer ─────────────────────────────────────────────────────────── */
 .hud-drawer {
   position: absolute;
@@ -173,8 +178,8 @@
   animation: hud-drawer-in 160ms ease-out;
 }
 
-.hud-drawer-left { left: 72px; }
-.hud-drawer-right { right: 72px; }
+.hud-drawer-left { left: 84px; }
+.hud-drawer-right { right: 84px; }
 
 @keyframes hud-drawer-in {
   from { opacity: 0; transform: translateY(-50%) scale(0.985); }
@@ -305,6 +310,229 @@
 }
 
 .hud-drawer-body .panel > .panel-head + * { margin-top: 0; }
+
+/* ── inline icons & micro-animations inside drawers ───────────────────── */
+.panel-title-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-inline-icon {
+  width: 13px;
+  height: 13px;
+  color: #7dd3fc;
+  flex: none;
+  opacity: 0.9;
+}
+
+.qnh-sync-row {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(125, 211, 252, 0.16);
+}
+
+.qnh-sync-btn {
+  margin-left: auto;
+  flex: none;
+  padding: 2px 9px !important;
+  font-size: 10px;
+}
+
+.radio-bus-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(125, 211, 252, 0.16);
+}
+
+/* Glass styling + crisp hover/active micro-animations inside drawers */
+.hud-drawer-body button {
+  background: rgba(12, 34, 68, 0.62);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 7px;
+  color: #dbeafe;
+  font-family: 'Play', system-ui, sans-serif;
+  transition: transform 140ms ease, background 140ms ease,
+              border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.hud-drawer-body button:hover:not(:disabled) {
+  background: rgba(24, 68, 128, 0.78);
+  border-color: var(--hud-edge-hot);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);
+}
+
+.hud-drawer-body button:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+
+.hud-drawer-body button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hud-drawer-body button.on {
+  background: var(--hud-accent);
+  border-color: rgba(186, 230, 253, 0.7);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.36);
+}
+
+.hud-drawer-body button.on.run {
+  background: linear-gradient(145deg, #22c55e 0%, #16a34a 100%);
+  border-color: rgba(134, 239, 172, 0.65);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.32);
+}
+
+.hud-drawer-body .seg { gap: 4px; }
+.hud-drawer-body .seg button { border-radius: 6px; padding: 4px 0; }
+
+.hud-drawer-body .lights-seg button.on {
+  background: linear-gradient(145deg, #f59e0b 0%, #d97706 100%);
+  border-color: rgba(253, 230, 138, 0.7);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.35);
+}
+.hud-drawer-body .lights-seg button.on.unpowered {
+  background: rgba(66, 48, 14, 0.55);
+  border-color: rgba(217, 119, 6, 0.4);
+  color: #c2aa76;
+  box-shadow: none;
+}
+
+.hud-drawer-body .tiny-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.hud-drawer-body .fail-row {
+  background: rgba(10, 24, 52, 0.56);
+  border-color: rgba(56, 189, 248, 0.22);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.hud-drawer-body .fail-row.on {
+  background: rgba(127, 29, 29, 0.68);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fee2e2;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.28);
+}
+
+.hud-drawer-body .checklist-select,
+.hud-drawer-body .hw-field input {
+  background: rgba(6, 20, 46, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 7px;
+  color: #e0f2fe;
+  padding: 3px 7px;
+}
+
+.hud-drawer-body .ap-status,
+.hud-drawer-body .ap-mode {
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: rgba(10, 26, 54, 0.65);
+  border-color: rgba(56, 189, 248, 0.24);
+}
+.hud-drawer-body .ap-status.on {
+  background: rgba(16, 68, 42, 0.72);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+.hud-drawer-body .ap-status.fail {
+  background: rgba(92, 24, 24, 0.76);
+  border-color: rgba(248, 113, 113, 0.56);
+  color: #fecaca;
+}
+.hud-drawer-body .ap-mode.on {
+  background: rgba(12, 62, 108, 0.78);
+  border-color: rgba(56, 189, 248, 0.58);
+  color: #e0f2fe;
+}
+
+.hud-drawer-body .subpanel + .subpanel {
+  border-top: 1px solid rgba(125, 211, 252, 0.16);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+/* Allow status text values like "Not keyed" or "29.92"" to stay on one line. */
+.hud-drawer-body .row .val {
+  width: auto;
+  min-width: 38px;
+  white-space: nowrap;
+}
+.hud-drawer-body .audio-panel .val {
+  min-width: 22px;
+}
+
+/* Radio & ATC primary action buttons */
+.hud-drawer-body [data-testid="atc-call"],
+.hud-drawer-body [data-testid="field-lighting-key"],
+.hud-drawer-body [data-testid="atis-replay"] {
+  border-color: rgba(56, 189, 248, 0.52);
+  background: rgba(14, 58, 112, 0.72);
+  color: #e0f2fe;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Top-centre InstructorBanner & CockpitHints in AVIONIX glass */
+.hud .instructor-banner {
+  border-radius: 14px;
+  padding: 9px 16px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: var(--hud-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--hud-lift);
+  font-family: 'Play', system-ui, sans-serif;
+}
+.hud .instructor-banner.urgent {
+  border-color: rgba(248, 113, 113, 0.72);
+  background: linear-gradient(155deg, rgba(72, 18, 22, 0.88) 0%, rgba(44, 10, 14, 0.94) 100%);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56), 0 0 22px rgba(239, 68, 68, 0.25);
+}
+.hud .ib-key,
+.hud .inst-kbd {
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--hud-accent);
+  border: 1px solid rgba(186, 230, 253, 0.65);
+  color: #ffffff;
+  font-family: 'Oxanium', 'Play', sans-serif;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+.hud .hints {
+  border-radius: 14px;
+  padding: 11px 16px;
+  border: 1px solid var(--hud-edge);
+  background: var(--hud-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--hud-lift);
+  font-family: 'Play', system-ui, sans-serif;
+}
+.hud .hints strong {
+  font-family: 'Oxanium', 'Play', sans-serif;
+  color: #7dd3fc;
+}
+.hud .hints b {
+  color: #ffffff;
+}
 
 /* ── numbers ────────────────────────────────────────────────────────────── */
 /*
@@ -518,18 +746,89 @@
   as a lozenge rather than a status bar — and there is now room for one
   line, because the rails that used to crowd it are gone.
 */
-@media (min-width: 761px) {
-  .hud .titlebar { flex-wrap: nowrap; white-space: nowrap; }
-
-  /*
-    And every child keeps its own width.
-
-    `nowrap` alone let the flex children SHRINK into one another — the
-    READY pill printed on top of "RWY 12/30". The bar is
-    `justify-self: start` in a free column, so it can simply grow to fit
-    its contents instead.
-  */
+@media (min-width: 961px) {
+  .hud .titlebar {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    gap: 8px;
+    padding: 5px 12px;
+    max-width: calc(50vw - var(--instr-half) - var(--fps-w) - 18px);
+  }
   .hud .titlebar > * { flex: 0 0 auto; }
+  /* Truncate the long airport name gracefully before clipping READY or Change airport. */
+  .hud .titlebar .tb-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 1760px) and (min-width: 961px) {
+  .hud .titlebar {
+    font-size: 10.5px;
+    gap: 6px;
+    padding: 4px 10px;
+  }
+  .hud .titlebar strong,
+  .hud .titlebar .tb-name { display: none; }
+  .hud .titlebar .change-airport-btn {
+    padding: 2px 9px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 1200px) and (min-width: 961px) {
+  .hud .titlebar .tb-rwy,
+  .hud .titlebar .terrain-pill { display: none; }
+}
+
+/*
+  TABLET & PHONE (<= 960px): move the status bars to the TOP row.
+
+  Below ~960px the bottom row cannot fit FPS + titlebar + six-pack + timebar
+  side by side without wrapping or clipping `Change airport`. The six-pack
+  keeps the bottom centre; the two status pills sit cleanly across the top.
+*/
+@media (max-width: 960px) {
+  .hud .titlebar,
+  .hud .timebar {
+    grid-row: 1;
+    align-self: start;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    font-size: 10.5px;
+    gap: 7px;
+    padding: 5px 11px;
+    max-width: calc(50vw - 16px);
+  }
+  .hud .titlebar { margin-left: 0; }
+  .hud .titlebar .tb-name,
+  .hud .titlebar .terrain-pill { display: none; }
+  .hud .timebar .tb-rs,
+  .hud .timebar .tb-sep:last-of-type { display: none; }
+}
+
+@media (max-width: 560px) {
+  .hud .titlebar,
+  .hud .timebar {
+    font-size: 9.5px;
+    gap: 5px;
+    padding: 4px 9px;
+    max-width: none;
+  }
+  .hud .titlebar strong,
+  .hud .titlebar .tb-rwy,
+  .hud .titlebar .terrain-pill,
+  .hud .titlebar .pill.ready { display: none; }
+  .hud .titlebar .change-airport-btn {
+    padding: 2px 9px;
+    font-size: 9.5px;
+  }
+  .hud .timebar .tb-elev,
+  .hud .timebar .tb-unit,
+  .hud .timebar .tb-sep { display: none; }
+  .hud .timebar .tb-rs { display: none; }
 }
 
 /*
@@ -553,33 +852,3 @@
   rest on. One element qualifier settles it deterministically.
 */
 div.hud { grid-template-columns: 0 1fr 0; }
-
-/*
-  NARROWEST: the bottom row has to hold a titlebar, a scaled six-pack and a
-  time bar between two docks. Something has to give, and it is the labels —
-  never the instruments.
-*/
-@media (max-width: 460px) {
-  .hud .titlebar { max-width: 150px; gap: 5px; padding: 4px 8px; }
-  .hud .titlebar .tb-rwy,
-  .hud .titlebar .terrain-pill { display: none; }
-  .hud .timebar .tb-sunrise { display: none; }
-}
-
-/*
-  PHONE: the status bars move to the TOP.
-
-  At 390 px the bottom row cannot hold a titlebar, a six-pack and a time bar
-  side by side — the time bar printed across the gauges. The instruments are
-  the thing you fly on, so they keep the bottom and the two status bars go
-  up to the empty sky, which has room to spare now the rails are gone.
-*/
-@media (max-width: 460px) {
-  .hud .titlebar,
-  .hud .timebar {
-    grid-row: 1;
-    align-self: start;
-  }
-  .hud .titlebar { margin-left: 46px; }
-  .hud .timebar { margin-right: 46px; }
-}

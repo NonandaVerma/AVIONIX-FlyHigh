@@ -20,6 +20,7 @@ import { simulation } from '../simulation/runtime/SimulationClient.js';
 import { AIRFRAME } from '../aircraft/geometry.js';
 import { clamp } from '../utils/units.js';
 import { dragState } from '../cockpit/dragState.js';
+import { liveTrafficRuntime } from '../environment/liveTrafficRuntime.js';
 
 /** Pilot's eye in body metres — left seat; see aircraft/geometry.js. */
 const EYE = new THREE.Vector3(...AIRFRAME.eyepoint);
@@ -190,16 +191,50 @@ export function CameraRig({ poseRef, resetKey = 0 }) {
   }, [resetKey, look]);
 
   /** Mode transition: 0..1, eased, so switching views is not a hard cut. */
-  const blend = useRef({ from: mode, t: 1 });
+  const blend = useRef({
+    from: mode,
+    t: 1,
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    fov: 55,
+  });
+  const targetPos = useRef(new THREE.Vector3()).current;
+  const targetQuat = useRef(new THREE.Quaternion()).current;
   const prevMode = useRef(mode);
   useEffect(() => {
     if (prevMode.current !== mode) {
-      blend.current = { from: prevMode.current, t: 0 };
+      blend.current.from = prevMode.current;
+      blend.current.t = initialised.current ? 0 : 1;
+      blend.current.pos.copy(camera.position);
+      blend.current.quat.copy(camera.quaternion);
+      blend.current.fov = camera.fov;
       prevMode.current = mode;
     }
-  }, [mode]);
+  }, [mode, camera]);
 
   useFrame((_, dt) => {
+    // One-click Live ADS-B Spotter camera overrides normal camera while watching a real flight.
+    const watched = liveTrafficRuntime.getWatchedScenePose();
+    if (watched) {
+      const dist = watched.ac.isLarge ? 78 : 26;
+      const side = watched.ac.isLarge ? 26 : 8.5;
+      const up = watched.ac.isLarge ? 18 : 5.5;
+      const hdgRad = watched.trackDeg * (Math.PI / 180);
+      const fx = Math.sin(hdgRad);
+      const fz = -Math.cos(hdgRad);
+      const rx = Math.cos(hdgRad);
+      const rz = Math.sin(hdgRad);
+      targetPos.set(
+        watched.x - fx * dist + rx * side,
+        watched.y + up,
+        watched.z - fz * dist + rz * side,
+      );
+      camera.position.lerp(targetPos, 1 - Math.exp(-8 * dt));
+      camera.lookAt(watched.x, watched.y + 1.5, watched.z);
+      setLens(camera, 52, 0.5);
+      return;
+    }
+
     if (!simulation.ready || !poseRef.current) return;
     const { position, quaternion } = poseRef.current;
 
@@ -219,28 +254,48 @@ export function CameraRig({ poseRef, resetKey = 0 }) {
     // the pilot's head, independently of the aircraft's own motion.
     if (import.meta.env.DEV) window.__headLook = { yaw: L.targetYaw, pitch: L.targetPitch };
 
-    // Ease the view-change blend.
-    if (blend.current.t < 1) blend.current.t = Math.min(1, blend.current.t + dt / 0.45);
+    // Ease the view-change blend (smoothstep over 0.38 s).
+    const b = blend.current;
+    if (b.t < 1) b.t = Math.min(1, b.t + dt / 0.38);
+    const easeT = b.t * b.t * (3 - 2 * b.t);
 
     if (mode === 'cockpit') {
       // Rigidly attached to the airframe: the view pitches, rolls and yaws
       // exactly with the aircraft, including inverted. Head-look is composed
       // AFTER the airframe attitude, so it is a head turn, not a control input.
       tmpVec.copy(EYE).applyQuaternion(quaternion);
-      camera.position.copy(position).add(tmpVec);
-      camera.quaternion.copy(quaternion).multiply(lookQuat);
-      // Zoom in the cockpit is FOV only: moving the eye would push it through
-      // the panel or outside the fuselage.
-      setLens(camera, zoom.current.cockpitFov, 0.08);
+      targetPos.copy(position).add(tmpVec);
+      targetQuat.copy(quaternion).multiply(lookQuat);
+      if (b.t < 1) {
+        camera.position.lerpVectors(b.pos, targetPos, easeT);
+        camera.quaternion.slerpQuaternions(b.quat, targetQuat, easeT);
+        const fov = b.fov + (zoom.current.cockpitFov - b.fov) * easeT;
+        setLens(camera, fov, 0.08);
+      } else {
+        camera.position.copy(targetPos);
+        camera.quaternion.copy(targetQuat);
+        // Zoom in the cockpit is FOV only: moving the eye would push it through
+        // the panel or outside the fuselage.
+        setLens(camera, zoom.current.cockpitFov, 0.08);
+      }
     } else if (mode === 'chase') {
       const ks = 1 - Math.exp(-6 * dt);
       smoothQuat.current.slerp(quaternion, ks);
       tmpVec.copy(CHASE_BOOM).multiplyScalar(zoom.current.chaseDist).applyQuaternion(smoothQuat.current);
-      camera.position.copy(position).add(tmpVec);
-      camera.quaternion.copy(smoothQuat.current).multiply(lookQuat);
+      targetPos.copy(position).add(tmpVec);
+      targetQuat.copy(smoothQuat.current).multiply(lookQuat);
       tmpQuat.setFromAxisAngle(RIGHT_AXIS, CHASE_PITCH_DOWN);
-      camera.quaternion.multiply(tmpQuat);
-      setLens(camera, 55, 0.5);
+      targetQuat.multiply(tmpQuat);
+      if (b.t < 1) {
+        camera.position.lerpVectors(b.pos, targetPos, easeT);
+        camera.quaternion.slerpQuaternions(b.quat, targetQuat, easeT);
+        const fov = b.fov + (55 - b.fov) * easeT;
+        setLens(camera, fov, 0.5);
+      } else {
+        camera.position.copy(targetPos);
+        camera.quaternion.copy(targetQuat);
+        setLens(camera, 55, 0.5);
+      }
     } else if (mode === 'orbit') {
       setLens(camera, 50, 0.5);
     } else if (mode === 'free') {
